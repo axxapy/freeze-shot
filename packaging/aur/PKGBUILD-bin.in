@@ -1,0 +1,29 @@
+# Maintainer: Alexey Manukhin <axxapy@gmail.com>
+pkgname=freeze-shot-bin
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc='Select regions and windows from a frozen Hyprland desktop (prebuilt binaries)'
+arch=('x86_64' 'aarch64')
+url='https://github.com/axxapy/freeze-shot'
+license=('MIT')
+depends=('glibc' 'libgcc' 'hyprland')
+optdepends=('wl-clipboard: copy screenshots to the clipboard'
+            'libnotify: desktop notifications'
+            'satty: annotate saved screenshots')
+provides=("freeze-shot=$pkgver")
+conflicts=('freeze-shot')
+options=('!strip' '!debug')
+_tag='@TAG@'
+_release="$url/releases/download/$_tag"
+source_x86_64=("$pkgname-$_tag-x86_64.tar.gz::$_release/freeze-shot-linux-x86_64.tar.gz")
+source_aarch64=("$pkgname-$_tag-aarch64.tar.gz::$_release/freeze-shot-linux-aarch64.tar.gz")
+sha256sums_x86_64=('@X86_64@')
+sha256sums_aarch64=('@AARCH64@')
+
+package() {
+    cd "freeze-shot-linux-$CARCH"
+    install -Dm755 freeze-shot "$pkgdir/usr/bin/freeze-shot"
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+    install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+    install -Dm644 config.example.toml "$pkgdir/usr/share/doc/$pkgname/config.example.toml"
+}

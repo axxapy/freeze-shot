@@ -10,7 +10,7 @@ permissions:
 jobs:
   publish:
     name: Attach downloads to the published release
-    needs: build
+    needs: [build, aur]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -38,6 +38,11 @@ jobs:
             archive="freeze-shot-linux-$arch.tar.gz"
             sha256sum --check --strict "$archive.sha256"
             assets+=("$archive" "$archive.sha256")
+          done
+          for recipe in freeze-shot-aur.tar.gz freeze-shot-bin-aur.tar.gz; do
+            tar -tzf "$recipe" | grep -Fx PKGBUILD
+            tar -tzf "$recipe" | grep -Fx .SRCINFO
+            assets+=("$recipe")
           done
           gh release upload "$TAG" "${assets[@]}" --clobber
 
@@ -85,3 +90,54 @@ jobs:
             dist/${{ env.PACKAGE }}.tar.gz.sha256
           if-no-files-found: error
           compression-level: 0
+
+  aur:
+    name: AUR source and binary recipes
+    needs: build
+    runs-on: ubuntu-24.04
+    container: archlinux:base-devel
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v6
+        with:
+          pattern: freeze-shot-linux-*
+          path: binaries
+          merge-multiple: true
+      - name: Generate and verify both PKGBUILDs and .SRCINFO files
+        shell: bash
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          # makepkg refuses to run as root. Only the temporary build directory is writable.
+          useradd --create-home builder
+          work=$(mktemp -d)
+          cp packaging/aur/{PKGBUILD.in,PKGBUILD-bin.in,generate.sh} "$work/"
+          cp binaries/freeze-shot-linux-* "$work/"
+          chown builder:builder "$work"
+          cd "$work"
+          archive="freeze-shot-$GITHUB_SHA.tar.gz"
+          runuser -u builder -- curl -fsSL --retry 3 \
+            "https://github.com/axxapy/freeze-shot/archive/$GITHUB_SHA.tar.gz" -o "$archive"
+          runuser -u builder -- bash generate.sh "$TAG" "$GITHUB_SHA" "$archive" recipe
+          mv "$archive" recipe/
+          runuser -u builder -- bash generate.sh "$TAG" --bin . binary
+          for arch in x86_64 aarch64; do
+            mv "freeze-shot-linux-$arch.tar.gz" "binary/freeze-shot-bin-$TAG-$arch.tar.gz"
+          done
+          for dir in recipe binary; do
+            (cd "$dir" && runuser -u builder -- makepkg --verifysource)
+          done
+          bsdtar -czf "$GITHUB_WORKSPACE/freeze-shot-aur.tar.gz" -C recipe PKGBUILD .SRCINFO
+          bsdtar -czf "$GITHUB_WORKSPACE/freeze-shot-bin-aur.tar.gz" -C binary PKGBUILD .SRCINFO
+      - name: Upload AUR metadata
+        uses: actions/upload-artifact@v6
+        with:
+          name: freeze-shot-aur
+          path: |
+            freeze-shot-aur.tar.gz
+            freeze-shot-bin-aur.tar.gz
+          if-no-files-found: error

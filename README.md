@@ -101,9 +101,18 @@ Each output has a separate shared-memory frame, so monitors may freeze at slight
 
 Exit codes: 0 success, 1 runtime or configuration error, 2 CLI syntax error, 3 cancelled, 4 another selector holds the lock, 124 capture timeout. The lock is per Hyprland instance in its runtime directory and is released before encoding. `FREEZE_TRACE=1` prints timings on stderr; overlay submission is not physical display latency.
 
-## Releases
+## Releases and Arch Linux
 
 Pushing a tag like `v1.2.3` creates a draft GitHub release with generated notes. Rerunning the workflow leaves existing drafts and releases unchanged. Review the notes and publish the draft in GitHub to start the Linux builds. Pushes and pull requests to `master` run checks only.
+
+Each release includes two Arch package recipes alongside the Linux binaries and SHA-256 checksums. Choose **one** for x86-64 or ARM64:
+
+| Package           | Release download             | Installation method                                             |
+| ----------------- | ---------------------------- | --------------------------------------------------------------- |
+| `freeze-shot`     | `freeze-shot-aur.tar.gz`     | Compile and test the source pinned to the release commit.        |
+| `freeze-shot-bin` | `freeze-shot-bin-aur.tar.gz` | Verify and install the prebuilt binary. No Rust toolchain needed. |
+
+Extract the chosen archive into an empty directory, inspect `PKGBUILD`, then run `makepkg -si` as a regular user. Both install `/usr/bin/freeze-shot`, so they cannot be installed together. Each archive includes `.SRCINFO` for AUR submission. The release workflow does not publish to the AUR.
 
 ## License
 
