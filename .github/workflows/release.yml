@@ -11,6 +11,9 @@ jobs:
   publish:
     name: Attach downloads to the published release
     needs: [build, aur]
+    outputs:
+      source_sha: ${{ steps.upload.outputs.source_sha }}
+      binary_sha: ${{ steps.upload.outputs.binary_sha }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -22,6 +25,7 @@ jobs:
           path: dist
           merge-multiple: true
       - name: Verify checksums and upload release assets
+        id: upload
         shell: bash
         working-directory: dist
         env:
@@ -46,6 +50,8 @@ jobs:
           done
           tar -tzf freeze-shot-relink.tar.gz freeze-shot-relink/RELINK.md freeze-shot-relink/native/hyprlang/LICENSE
           gh release upload "$TAG" "${assets[@]}" freeze-shot-relink.tar.gz --clobber
+          echo "source_sha=$(sha256sum freeze-shot-aur.tar.gz | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "binary_sha=$(sha256sum freeze-shot-bin-aur.tar.gz | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
   build:
     name: Linux ${{ matrix.arch }}
@@ -75,6 +81,7 @@ jobs:
         shell: bash
         run: |
           test "$(uname -m)" = "${{ matrix.arch }}"
+          test "$GITHUB_REF_NAME" = "v$(awk -F '\"' '/^version = / {print $2; exit}' Cargo.toml)"
           cargo fetch --locked
           cargo test --frozen --release --features portable
           cargo build --frozen --release --features portable
@@ -150,3 +157,34 @@ jobs:
             freeze-shot-aur.tar.gz
             freeze-shot-bin-aur.tar.gz
           if-no-files-found: error
+
+  deploy-aur:
+    name: Update freeze-shot and freeze-shot-bin on AUR
+    needs: publish
+    if: github.repository == 'axxapy/freeze-shot' && !github.event.release.prerelease && startsWith(github.ref, 'refs/tags/v')
+    environment: aur
+    concurrency:
+      group: aur-publish
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    container: archlinux:base-devel
+    timeout-minutes: 10
+    env:
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - name: Install Git and hybrid-capable OpenSSH
+        run: pacman -Syu --noconfirm --needed git openssh jq
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify published release and download both recipes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ github.event.release.id }}
+          SOURCE_SHA: ${{ needs.publish.outputs.source_sha }}
+          BINARY_SHA: ${{ needs.publish.outputs.binary_sha }}
+        run: bash .github/scripts/aur.sh fetch "$RUNNER_TEMP/recipes"
+      - name: Push verified recipes using the dedicated AUR key
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: bash .github/scripts/aur.sh publish "$RUNNER_TEMP/recipes"

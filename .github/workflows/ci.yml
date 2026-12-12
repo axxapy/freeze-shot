@@ -10,6 +10,18 @@ permissions:
   contents: read
 
 jobs:
+  aur-test:
+    name: Test AUR updates with local Git remotes
+    runs-on: ubuntu-24.04
+    container: archlinux:base-devel
+    timeout-minutes: 10
+    steps:
+      - run: pacman -Syu --noconfirm --needed git
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: bash .github/scripts/test-aur.sh
+
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 20

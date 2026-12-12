@@ -165,7 +165,9 @@ Each release includes two Arch package recipes alongside the Linux binaries and 
 | `freeze-shot`     | `freeze-shot-aur.tar.gz`     | Compile and test from source with the system's shared libhyprlang. |
 | `freeze-shot-bin` | `freeze-shot-bin-aur.tar.gz` | Install the verified portable binary without a Rust toolchain.      |
 
-Extract the chosen archive into an empty directory, inspect `PKGBUILD`, then run `makepkg -si` as a regular user. Both install `/usr/bin/freeze-shot`, so they cannot be installed together. Each archive includes `.SRCINFO` for AUR submission. The release workflow does not publish to the AUR.
+Install [freeze-shot](https://aur.archlinux.org/packages/freeze-shot) or [freeze-shot-bin](https://aur.archlinux.org/packages/freeze-shot-bin) from the AUR. Alternatively, extract the chosen recipe archive into an empty directory, inspect `PKGBUILD`, then run `makepkg -si` as a regular user. Both install `/usr/bin/freeze-shot`, so they cannot be installed together.
+
+After a stable GitHub release uploads its assets, the **Update freeze-shot and freeze-shot-bin on AUR** job waits for approval in the `aur` environment. Review both recipes before approving. The job checks the latest release, tag commit, recipe digests and both existing AUR versions. Only the final step receives the dedicated `AUR_SSH_PRIVATE_KEY` environment secret. It uses hybrid ML-DSA-44 + Ed25519 authentication and a pinned AUR host key. Rerun only the failed job after a partial push: identical packages are skipped and changed same-version or older packages are refused. `bash .github/scripts/test-aur.sh` exercises these guards on Arch with local Git repositories and no credentials.
 
 ## License
 

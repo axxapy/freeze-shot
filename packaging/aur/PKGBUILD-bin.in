@@ -1,4 +1,6 @@
-# Maintainer: Alexey Manukhin <axxapy@gmail.com>
+# Maintainer: Alexey Manukhin <axxapy at gmail dot com>
+# SPDX-License-Identifier: 0BSD
+
 pkgname=freeze-shot-bin
 pkgver=@VERSION@
 pkgrel=1

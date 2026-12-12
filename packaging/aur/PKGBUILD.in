@@ -1,4 +1,6 @@
-# Maintainer: Alexey Manukhin <axxapy@gmail.com>
+# Maintainer: Alexey Manukhin <axxapy at gmail dot com>
+# SPDX-License-Identifier: 0BSD
+
 pkgname=freeze-shot
 pkgver=@VERSION@
 pkgrel=1
@@ -6,7 +8,7 @@ pkgdesc='Select regions and windows from a frozen Hyprland desktop'
 arch=('x86_64' 'aarch64')
 url='https://github.com/axxapy/freeze-shot'
 license=('MIT')
-depends=('glibc' 'libgcc' 'libstdc++' 'hyprland' 'hyprlang>=0.5.0')
+depends=('glibc' 'libgcc' 'libstdc++' 'hyprland' 'hyprlang>=0.5.0' 'libhyprlang.so')
 makedepends=('cargo' 'gcc' 'pkgconf')
 # Rust's LLD cannot consume GCC LTO bytecode from the C++ Hyprlang bridge.
 options=('!lto')
@@ -29,7 +31,7 @@ build() {
 
 check() {
     cd "$pkgname-$_commit"
-    cargo test --frozen --release --target-dir target
+    XDG_CONFIG_HOME="$srcdir/empty-config" cargo test --frozen --release --target-dir target
 }
 
 package() {
