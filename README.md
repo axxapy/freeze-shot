@@ -1,5 +1,7 @@
 # freeze-shot — screenshot tool and region selector for Hyprland
 
+[![AUR: freeze-shot](https://img.shields.io/aur/version/freeze-shot?logo=archlinux&label=AUR)](https://aur.archlinux.org/packages/freeze-shot) [![AUR: freeze-shot-bin](https://img.shields.io/aur/version/freeze-shot-bin?logo=archlinux&label=AUR%20bin)](https://aur.archlinux.org/packages/freeze-shot-bin)
+
 ![Clicking a window on the left monitor and dragging a region on the right](https://raw.githubusercontent.com/axxapy/freeze-shot/demo/assets/demo.gif)
 
 Select a region or window from a frozen Hyprland desktop. Each monitor's preview and the saved PNG use the same captured pixels. Take your time with moving video, menus or transient notifications. No daemon or intermediate desktop image files.
