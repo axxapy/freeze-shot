@@ -1,10 +1,14 @@
-// Native Hyprlang settings only. No application-defined keyword handlers.
 #include <hyprlang.hpp>
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <stdexcept>
+#include <vector>
 
+namespace fs = std::filesystem;
 using Hyprlang::INT;
 
 namespace {
@@ -18,6 +22,12 @@ struct Settings {
 
 struct Parser {
     Hyprlang::CConfig config;
+    std::vector<fs::path> files;
+    // libhyprlang 0.6.8 shares its first-error state across parseFile calls,
+    // so the parent may report success after a nested file failed.
+    std::string sourceError;
+    // Hyprlang's synchronous keyword callbacks have no user-data parameter.
+    static thread_local Parser* active;
 
     explicit Parser(const char* defaults) : config(defaults, {.pathIsStream = true}) {
         for (auto key : {"general:timeout", "selection:drag_threshold", "appearance:border_color",
@@ -27,15 +37,61 @@ struct Parser {
         for (auto key : {"appearance:cursor", "output:directory", "output:filename", "output:format",
                          "clipboard:command", "annotation:command"})
             config.addConfigValue(key, "");
+        config.registerHandler(source, "source", {});
         config.commence();
+        active = this;
     }
+    ~Parser() { active = nullptr; }
+
+    static Hyprlang::CParseResult source(const char*, const char* value) {
+        Hyprlang::CParseResult result;
+        if (!active->sourceError.empty())
+            return result;
+        try {
+            auto& stack = active->files;
+            if (stack.empty() || stack.size() >= 32)
+                throw std::runtime_error("source nesting limit reached");
+            fs::path path(value);
+            if (path.string().starts_with("~/")) {
+                const char* home = std::getenv("HOME");
+                if (!home || !*home)
+                    throw std::runtime_error("HOME is not set");
+                path = fs::path(home) / path.string().substr(2);
+            }
+            path = fs::canonical(stack.back().parent_path() / path);
+            if (!fs::is_regular_file(path))
+                throw std::runtime_error("not a regular file: " + path.string());
+            if (std::find(stack.begin(), stack.end(), path) != stack.end())
+                throw std::runtime_error("recursive source: " + path.string());
+            // Track the active chain, not all previously parsed files: a later
+            // source may intentionally apply the same settings again.
+            stack.push_back(path);
+            struct Pop {
+                std::vector<fs::path>& stack;
+                ~Pop() { stack.pop_back(); }
+            } pop{stack};
+            const auto parsed = active->config.parseFile(path.c_str());
+            if (parsed.error && active->sourceError.empty()) {
+                active->sourceError = parsed.getError();
+                result.setError(active->sourceError.c_str());
+            }
+        } catch (const std::exception& e) {
+            result.setError(e.what());
+        }
+        return result;
+    }
+
     void load(const char* path, Settings& out) {
         // The shipped example is the single source of truth for built-in defaults.
         const auto result = config.parse();
         if (result.error)
             throw std::runtime_error(result.getError());
         if (*path) {
-            const auto user = config.parseFile(path);
+            const auto root = fs::canonical(path);
+            files.push_back(root);
+            const auto user = config.parseFile(root.c_str());
+            if (!sourceError.empty())
+                throw std::runtime_error(sourceError);
             if (user.error)
                 throw std::runtime_error(user.getError());
         }
@@ -63,6 +119,7 @@ struct Parser {
         text("annotation:command", out.annotation_command);
     }
 };
+thread_local Parser* Parser::active = nullptr;
 } // namespace
 
 extern "C" int freeze_shot_config(const char* defaults, const char* path, Settings* out,

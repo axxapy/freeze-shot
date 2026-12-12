@@ -109,7 +109,23 @@ selection {
 }
 ```
 
-Keep all settings in one file. Freeze-shot registers no custom directives. In particular, `source` does not include another file, even if the installed libhyprlang accepts the line without an error.
+### Sharing settings with `source`
+
+Like [hypr-share-picker](https://github.com/axxapy/hypr-share-picker), freeze-shot reads `source` files in place. For example, put `$accent = rgb(89b4fa)` in `~/.config/hypr/colors.conf` and use it in either application's configuration:
+
+```ini
+source = ./colors.conf
+
+appearance {
+    border_color = $accent
+}
+```
+
+Relative paths resolve against the file containing the directive, including when you use `--config`. Absolute and `~/` paths work too. Use one regular file per top-level `source` line, not a glob. Later settings override earlier ones. To share a complete selection theme, put only settings both tools understand in `selection.conf` and add `source = ./selection.conf` after any defaults you want it to override.
+
+Only include trusted files. Missing files, parse errors, recursive includes and nesting beyond 32 files (counting the main file) fail validation. Run `freeze-shot --check-config` to check the full chain or `--print-config` to see the resolved settings.
+
+### Settings
 
 - `general.timeout`: 1–86400 seconds. `selection.drag_threshold`: 1–128 logical pixels.
 - `appearance`: `border_width` (0–128, 0 hides it), `border_color` and `background_color` (`rgb(RRGGBB)` or `rgba(RRGGBBAA)`), and `cursor` (`crosshair`, `default`, `pointer`). CLI colors still use `'#RRGGBB'`. `--background-opacity` (0–1) overrides the background alpha.

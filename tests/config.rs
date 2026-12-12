@@ -91,27 +91,85 @@ annotation:command = '/opt/editor with spaces' -f "{file}"
     assert_eq!(text, f.ok(&["--print-config"]));
 }
 #[test]
-fn source_does_not_load_another_file() {
+fn nested_sources_share_variables_and_preserve_order() {
     let f = Fixture::new("source");
+    let theme = f.0.join("theme");
+    fs::create_dir(&theme).unwrap();
+    fs::write(theme.join("colors.conf"), "$accent = rgba(01020380)\n").unwrap();
     fs::write(
-        f.0.join("xdg/hypr/colors.conf"),
-        "appearance:border_width = 5\n",
+        theme.join("selection.conf"),
+        "source = ./colors.conf\nappearance:border_width = 5\nselection:drag_threshold = 8\n",
     )
     .unwrap();
-    let file = f.0.join("xdg/hypr/colors.conf");
-    f.write(&format!(
-        "appearance:border_width = 2\nsource = {}\n",
-        file.display()
-    ));
-    // libhyprlang 0.6.8 ignores unknown top-level directives. Other versions
-    // may reject them. Neither should apply the referenced settings.
-    let out = f.run(&["--print-config"]);
-    if out.status.success() {
-        assert!(String::from_utf8_lossy(&out.stdout).contains("border_width = 2\n"));
-    } else {
-        assert_eq!(out.status.code(), Some(1));
-        assert!(String::from_utf8_lossy(&out.stderr).contains("source"));
+    f.write("appearance:border_width = 2\nsource = ~/theme/selection.conf\nappearance:border_color = $accent\nselection:drag_threshold = 6\n");
+    let text = f.ok(&["--print-config"]);
+    assert!(text.contains("border_color = rgba(01020380)"));
+    assert!(text.contains("border_width = 5\n"));
+    assert!(text.contains("drag_threshold = 6\n"));
+    assert!(
+        f.ok(&["--border-width", "7", "--print-config"])
+            .contains("border_width = 7\n")
+    );
+}
+#[test]
+fn explicit_config_and_repeated_sources() {
+    let f = Fixture::new("repeat");
+    let part = f.0.join("part.conf");
+    let main = f.0.join("main.conf");
+    fs::write(&part, "appearance:border_width = 9\n").unwrap();
+    fs::write(
+        &main,
+        format!(
+            "source = {}\nappearance:border_width = 2\nsource = part.conf\n",
+            part.display()
+        ),
+    )
+    .unwrap();
+    let text = f.ok(&["--config", main.to_str().unwrap(), "--print-config"]);
+    assert!(text.contains("border_width = 9\n"));
+}
+#[test]
+fn source_errors_fail_before_capture() {
+    let f = Fixture::new("source-errors");
+    let dir = f.0.join("xdg/hypr");
+    fs::write(dir.join("bad.conf"), "appearance:unknown = 7\n").unwrap();
+    fs::write(dir.join("loop.conf"), "source = alias.conf\n").unwrap();
+    fs::write(dir.join("child.conf"), "source = deep-missing.conf\n").unwrap();
+    std::os::unix::fs::symlink("freeze-shot.conf", dir.join("alias.conf")).unwrap();
+    for (include, error) in [
+        ("loop.conf", "recursive source"),
+        ("bad.conf", "bad.conf"),
+        ("missing.conf", "missing.conf"),
+        ("child.conf", "deep-missing.conf"),
+        (".", "not a regular file"),
+        ("*.conf", "*.conf"),
+    ] {
+        f.write(&format!("source = {include}\n"));
+        let out = f.run(&["--check-config"]);
+        assert_eq!(out.status.code(), Some(1), "{include}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains(error), "{stderr}");
+        f.ok(&["--no-config", "--check-config"]);
     }
+}
+#[test]
+fn source_depth_counts_the_main_file() {
+    let f = Fixture::new("depth");
+    let dir = f.0.join("xdg/hypr");
+    f.write("source = 1.conf\n");
+    for i in 1..31 {
+        fs::write(
+            dir.join(format!("{i}.conf")),
+            format!("source = {}.conf\n", i + 1),
+        )
+        .unwrap();
+    }
+    fs::write(dir.join("31.conf"), "appearance:border_width = 11\n").unwrap();
+    assert!(f.ok(&["--print-config"]).contains("border_width = 11\n"));
+    fs::write(dir.join("31.conf"), "source = 32.conf\n").unwrap();
+    let out = f.run(&["--check-config"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("nesting limit"));
 }
 #[test]
 fn rejects_invalid_settings() {
