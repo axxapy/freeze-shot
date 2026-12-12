@@ -1,6 +1,6 @@
 [package]
 name = "freeze-shot"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "Select regions and windows from a frozen Hyprland desktop"
 license = "MIT"
