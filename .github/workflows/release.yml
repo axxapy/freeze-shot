@@ -1,0 +1,87 @@
+name: Linux release binaries
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Attach downloads to the published release
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          pattern: freeze-shot-*
+          path: dist
+          merge-multiple: true
+      - name: Verify checksums and upload release assets
+        shell: bash
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+          RELEASE_ID: ${{ github.event.release.id }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/releases/tags/$TAG" --jq .id)" = "$RELEASE_ID"
+          test "$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)" = "$GITHUB_SHA"
+          assets=()
+          for arch in x86_64 aarch64; do
+            archive="freeze-shot-linux-$arch.tar.gz"
+            sha256sum --check --strict "$archive.sha256"
+            assets+=("$archive" "$archive.sha256")
+          done
+          gh release upload "$TAG" "${assets[@]}" --clobber
+
+  build:
+    name: Linux ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      PACKAGE: freeze-shot-linux-${{ matrix.arch }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install stable Rust
+        run: rustup toolchain install stable --profile minimal
+      - name: Test
+        run: cargo +stable test --locked
+      - name: Build release
+        run: cargo +stable build --locked --release
+      - name: Package native binary
+        shell: bash
+        run: |
+          test "$(uname -m)" = "${{ matrix.arch }}"
+          mkdir -p "dist/$PACKAGE"
+          install -m 755 target/release/freeze-shot "dist/$PACKAGE/"
+          install -m 644 README.md LICENSE config.example.toml "dist/$PACKAGE/"
+          cd dist
+          "./$PACKAGE/freeze-shot" --version
+          tar -czf "$PACKAGE.tar.gz" "$PACKAGE"
+          sha256sum "$PACKAGE.tar.gz" > "$PACKAGE.tar.gz.sha256"
+      - name: Upload Linux binary and checksum
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ env.PACKAGE }}
+          path: |
+            dist/${{ env.PACKAGE }}.tar.gz
+            dist/${{ env.PACKAGE }}.tar.gz.sha256
+          if-no-files-found: error
+          compression-level: 0

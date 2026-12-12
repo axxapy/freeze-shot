@@ -8,6 +8,16 @@ Need coordinates instead of a PNG? Use [`freeze-shot select`](#standalone-select
 
 ## Build and install
 
+From [GitHub Releases](https://github.com/axxapy/freeze-shot/releases), download `freeze-shot-linux-x86_64.tar.gz` (Intel/AMD) or `freeze-shot-linux-aarch64.tar.gz` (ARM64) and its matching `.sha256` file. Both binaries are built on native Ubuntu 24.04 runners and use glibc. In the download directory:
+
+```sh
+package="freeze-shot-linux-$(uname -m)"
+sha256sum -c "$package.tar.gz.sha256"
+tar -xzf "$package.tar.gz"
+install -Dm755 "$package/freeze-shot" "$HOME/.local/bin/freeze-shot"
+"$HOME/.local/bin/freeze-shot" --doctor
+```
+
 On Linux with a recent stable Rust toolchain, run `cargo build --release --locked` and try `./target/release/freeze-shot --doctor` in your Hyprland session. To install locally, run `cargo install --path . --locked` and put Cargo's bin directory on `PATH`. No service or root privileges required.
 
 **Hyprland is the only supported compositor.** Even full-screen captures use Hyprland IPC to place monitors correctly. Window selection respects the visible special workspace on each monitor instead of offering windows underneath it. Run it inside that session or select an instance explicitly. It needs the current user's Hyprland IPC and Wayland sockets, Wayland shared memory, screencopy (`zwlr_screencopy_manager_v1`), layer-shell, viewporter, subcompositor, seat and `wl_output` v4. Cursor shape is optional. `--doctor` checks advertised capabilities, IPC and executable discovery without taking a screenshot. It cannot test compositor capture permissions or notification delivery.
@@ -90,6 +100,10 @@ hl.bind("SHIFT + Print", hl.dsp.exec_cmd("freeze-shot region"))
 Each output has a separate shared-memory frame, so monitors may freeze at slightly different instants. Layer-shell displays the captured buffers, with a double-buffered selection mask. Window picking uses visible workspace geometry, preferring the open special workspace on each monitor. It crops desktop pixels, not isolated window contents. Mixed-scale crops use the highest intersecting scale. Gaps are black. Only 8-bit RGB/BGR buffers with four bytes per pixel are supported. Monitor hotplug or incompatible geometry during a capture requires a retry.
 
 Exit codes: 0 success, 1 runtime or configuration error, 2 CLI syntax error, 3 cancelled, 4 another selector holds the lock, 124 capture timeout. The lock is per Hyprland instance in its runtime directory and is released before encoding. `FREEZE_TRACE=1` prints timings on stderr; overlay submission is not physical display latency.
+
+## Releases
+
+Pushing a tag like `v1.2.3` creates a draft GitHub release with generated notes. Rerunning the workflow leaves existing drafts and releases unchanged. Review the notes and publish the draft in GitHub to start the Linux builds. Pushes and pull requests to `master` run checks only.
 
 ## License
 
