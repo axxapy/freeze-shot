@@ -18,8 +18,11 @@ fn supports(globals: &GlobalList, name: &str, min: u32) -> bool {
         .contents()
         .with_list(|list| list.iter().any(|g| g.interface == name && g.version >= min))
 }
-pub fn check(globals: &GlobalList) -> Result<()> {
+pub fn check(globals: &GlobalList, live: bool) -> Result<()> {
     for &(name, min) in REQUIRED {
+        if live && name == "zwlr_screencopy_manager_v1" {
+            continue;
+        }
         ensure!(
             supports(globals, name, min),
             "missing Wayland protocol {name} v{min}; run freeze-shot --doctor"

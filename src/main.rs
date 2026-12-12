@@ -52,6 +52,8 @@ struct App {
     threshold: i32,
     error: Option<anyhow::Error>,
     outputs: Vec<Output>,
+    // A transparent, immutable 1x1 root stretched by viewporter for live selection.
+    live_root: Option<Image>,
     windows: Vec<Rect>,
     mode: String,
     focus: Option<usize>,
@@ -214,7 +216,7 @@ events!(Layer, layer::Event, usize, |a, p, e, i, _q| {
                 return;
             }
             if !o.shown {
-                let Some(img) = &out.image else {
+                let Some(img) = out.image.as_ref().or(a.live_root.as_ref()) else {
                     a.error = Some(anyhow!("missing captured frame"));
                     return;
                 };
@@ -364,25 +366,23 @@ fn geometry(o: &Output, m: &serde_json::Value) -> Result<Rect> {
         .as_f64()
         .filter(|v| v.is_finite() && *v >= 0.1)
         .context("invalid monitor scale")?;
-    let img = o
-        .image
-        .as_ref()
-        .context("screencopy did not deliver a buffer")?;
     let expected = oriented_size(
         m["width"].as_u64().context("missing width")? as usize,
         m["height"].as_u64().context("missing height")? as usize,
         m["transform"].as_u64().context("missing transform")?,
     )?;
-    ensure!(
-        (img.w, img.h) == expected,
-        "unexpected screencopy dimensions on {}",
-        o.name
-    );
+    if let Some(img) = &o.image {
+        ensure!(
+            (img.w, img.h) == expected,
+            "unexpected screencopy dimensions on {}",
+            o.name
+        );
+    }
     let r = Rect::new(
         i32::try_from(m["x"].as_i64().context("missing output x")?)?,
         i32::try_from(m["y"].as_i64().context("missing output y")?)?,
-        (img.w as f64 / scale).round() as i32,
-        (img.h as f64 / scale).round() as i32,
+        (expected.0 as f64 / scale).round() as i32,
+        (expected.1 as f64 / scale).round() as i32,
     );
     ensure!(
         (1..=65536).contains(&r.w)
@@ -396,6 +396,7 @@ fn geometry(o: &Output, m: &serde_json::Value) -> Result<Rect> {
 fn capture(
     session: &session::Session,
     mode: &str,
+    live: bool,
     monitor: Option<&str>,
     style: config::Style,
     threshold: i32,
@@ -411,7 +412,7 @@ fn capture(
         .context("connecting to Wayland; run freeze-shot --doctor inside Hyprland")?;
     let (globals, mut queue) =
         registry_queue_init::<App>(&conn).context("reading Wayland registry")?;
-    doctor::check(&globals)?;
+    doctor::check(&globals, live)?;
     let q = &queue.handle();
     let cursor = if direct {
         None
@@ -422,7 +423,6 @@ fn capture(
         let manager: Option<cursors::WpCursorShapeManagerV1> = globals.bind(q, 1..=1, ()).ok();
         manager.map(|m| m.get_pointer(&pointer, q, ()))
     };
-    let copier: copy::ZwlrScreencopyManagerV1 = globals.bind(q, 1..=1, ())?;
     let mut a = App {
         compositor: globals.bind(q, 1..=4, ())?,
         sub: globals.bind(q, 1..=1, ())?,
@@ -434,6 +434,7 @@ fn capture(
         threshold,
         error: None,
         outputs: vec![],
+        live_root: None,
         windows: vec![],
         mode: mode.into(),
         focus: None,
@@ -462,28 +463,36 @@ fn capture(
         });
     }
     ensure!(!a.outputs.is_empty(), "no Wayland outputs");
-    // Only a named output needs the extra roundtrip for wl_output.name.
-    if let Some(name) = monitor {
+    // Frozen frames normally deliver wl_output.name along with screencopy events.
+    if live || monitor.is_some() {
         queue.roundtrip(&mut a)?;
         a.check()?;
+    }
+    if let Some(name) = monitor {
         ensure!(
             a.outputs.iter().any(|o| o.name == name),
             "unknown monitor {name}; see --doctor"
         );
     }
-    for (i, o) in a.outputs.iter_mut().enumerate() {
-        if monitor.is_some_and(|name| name != o.name) {
-            o.ready = true;
-            continue;
+    if live {
+        // New memfds are zero-filled: transparent ARGB, no desktop pixels read.
+        a.live_root = Some(Image::new(&a, q, wl_shm::Format::Argb8888, 1, 1, 4)?);
+    } else {
+        let copier: copy::ZwlrScreencopyManagerV1 = globals.bind(q, 1..=1, ())?;
+        for (i, o) in a.outputs.iter_mut().enumerate() {
+            if monitor.is_some_and(|name| name != o.name) {
+                o.ready = true;
+                continue;
+            }
+            copier.capture_output(0, &o.output, q, i);
         }
-        copier.capture_output(0, &o.output, q, i);
-    }
-    while !a.outputs.iter().all(|o| o.ready) {
-        queue.blocking_dispatch(&mut a)?;
-        a.check()?;
-    }
-    if trace {
-        eprintln!("captured {:?}", t.elapsed())
+        while !a.outputs.iter().all(|o| o.ready) {
+            queue.blocking_dispatch(&mut a)?;
+            a.check()?;
+        }
+        if trace {
+            eprintln!("captured {:?}", t.elapsed())
+        }
     }
     let hypr::Layout {
         monitors,
@@ -508,7 +517,15 @@ fn capture(
             .iter()
             .find(|m| m["name"] == o.name)
             .with_context(|| format!("{} missing from Hyprland layout", o.name))?;
+        ensure!(
+            live || o.image.is_some(),
+            "screencopy did not deliver a buffer"
+        );
         o.rect = geometry(o, m)?;
+        // Window boxes come first. Empty space only selects a monitor in select mode.
+        if mode == "select" {
+            a.windows.push(o.rect);
+        }
         if m["focused"] == true {
             focused = Some(o.rect)
         }
@@ -588,7 +605,12 @@ fn capture(
             Some((o.rect, o.image.take()?))
         })
         .collect();
-    queue.flush()?;
+    // A recorder can start as soon as it reads stdout. Have the compositor
+    // process the layer removals before handing off the geometry.
+    if !direct {
+        queue.roundtrip(&mut a)?;
+        a.check()?;
+    }
     Ok(Some((sel, frames)))
 }
 fn main() -> std::process::ExitCode {

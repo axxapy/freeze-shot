@@ -17,9 +17,18 @@ use std::{
     after_help = "Drag to select a region or click a window. Esc/right-click cancels.\nExit codes: 0 success, 1 failure, 2 invalid arguments, 3 cancelled, 4 busy, 124 timeout."
 )]
 pub struct Args {
-    /// Capture mode (default: region). Annotate opens a region directly in the editor.
-    #[arg(value_parser=["full","focused","active","region","area","window","annotate","smoke"])]
+    /// Default: region. Use select to print only "x,y widthxheight" for other tools.
+    #[arg(value_parser=["full","focused","active","region","area","window","annotate","select","smoke"])]
     mode: Option<String>,
+    /// Select over the live desktop without capturing screen pixels (select only).
+    #[arg(long)]
+    live: bool,
+    /// Accept only a dragged rectangle (select only).
+    #[arg(long, conflicts_with = "window")]
+    area: bool,
+    /// Accept only a window click (select only).
+    #[arg(long)]
+    window: bool,
     /// Compatibility alias for -o FILE.
     #[arg(value_name = "FILE", conflicts_with = "file")]
     path: Option<PathBuf>,
@@ -105,7 +114,38 @@ impl Args {
             .error(clap::error::ErrorKind::ArgumentConflict, msg)
             .exit()
     }
+    fn selection_mode<'a>(&self, mode: &'a str) -> &'a str {
+        match mode {
+            "select" if self.area => "area",
+            "select" if self.window => "window",
+            "annotate" => "region",
+            _ => mode,
+        }
+    }
     fn plan(&self, cfg: &Config, mode: &str) -> Result<output::Plan> {
+        if mode == "select" {
+            if self.file.is_some()
+                || self.path.is_some()
+                || self.output.is_some()
+                || self.directory.is_some()
+                || self.filename.is_some()
+                || self.clipboard_only
+                || self.clipboard
+                || self.notify
+                || self.annotate
+            {
+                self.usage_error("select returns geometry only; remove screenshot output options")
+            }
+            return Ok(output::Plan {
+                target: output::Target::Geometry,
+                copy: false,
+                notify: false,
+                annotate: false,
+            });
+        }
+        if self.live || self.area || self.window {
+            self.usage_error("--live, --area and --window require select")
+        }
         let file = self
             .file
             .as_ref()
@@ -196,7 +236,8 @@ pub fn run() -> Result<ExitCode> {
     });
     let capture = crate::capture(
         &session,
-        if mode == "annotate" { "region" } else { mode },
+        args.selection_mode(mode),
+        args.live,
         args.output.as_deref(),
         style,
         cfg.general.drag_threshold,
@@ -212,6 +253,20 @@ pub fn run() -> Result<ExitCode> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn geometry_never_uses_image_integrations() {
+        for (flag, mode) in [
+            ("--area", "area"),
+            ("--window", "window"),
+            ("--live", "select"),
+        ] {
+            let args = Args::try_parse_from(["freeze-shot", "select", flag]).unwrap();
+            let plan = args.plan(&Config::default(), "select").unwrap();
+            assert_eq!(args.selection_mode("select"), mode);
+            assert!(matches!(plan.target, output::Target::Geometry));
+            assert!(!plan.copy && !plan.annotate && !plan.notify);
+        }
+    }
     #[test]
     fn precedence() {
         let a = Args::try_parse_from([

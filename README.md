@@ -1,6 +1,10 @@
-# freeze-shot — frozen screenshots for Hyprland
+# freeze-shot — screenshot tool and region selector for Hyprland
+
+![Clicking a window on the left monitor and dragging a region on the right](https://raw.githubusercontent.com/axxapy/freeze-shot/demo/assets/demo.gif)
 
 Select a region or window from a frozen Hyprland desktop. Each monitor's preview and the saved PNG use the same captured pixels. Take your time with moving video, menus or transient notifications. No daemon or intermediate desktop image files.
+
+Need coordinates instead of a PNG? Use [`freeze-shot select`](#standalone-selector) as a standalone selector for scripts, screen recorders and other tools that accept `slurp`-style geometry. Pick a region, window or monitor on a frozen or live desktop.
 
 ## Build and install
 
@@ -13,7 +17,9 @@ Optional integrations: `wl-copy` from wl-clipboard, `notify-send` from libnotify
 ## Usage
 
 ```sh
-freeze-shot                         # drag a region or click a window
+freeze-shot                         # drag a region or click a window to save a PNG
+freeze-shot select                  # print geometry only, e.g. 120,350 1280x720
+freeze-shot select --live           # select without freezing the desktop
 freeze-shot full                    # desktop including all monitors
 freeze-shot full --output DP-2      # one named monitor
 freeze-shot focused                 # focused monitor, file only
@@ -29,6 +35,24 @@ freeze-shot --help
 Escape or right-click cancels. The `annotate` mode is a shortcut for selecting a region and opening the saved file in the editor. A positional filename is also accepted. `-o FILE` / `--file FILE` is a destination; `--output NAME` selects a monitor for `full` or `smoke`. Explicit paths require an existing parent directory. `-o -` sends only PNG bytes to stdout; diagnostic messages go to stderr.
 
 By default, unnamed captures go to `Screenshots` under the XDG Pictures directory, falling back to `~/Pictures/Screenshots`. Filenames use local time with a numeric suffix on collision. Files are created with private permissions. `region`, `window`, `area` and `full` also copy and notify by default. `--clipboard` and `--notify` explicitly enable these for a file; `--no-clipboard` and `--no-notify` disable them. A missing optional integration warns but does not discard a saved PNG. Clipboard-only and requested annotation failures return an error. Notification actions depend on the daemon and may keep the process alive until dismissal.
+
+## Standalone selector
+
+`freeze-shot select` prints one line of global logical coordinates (`x,y widthxheight`, e.g. `-1280,40 720x480`) and exits. It never saves an image, copies to the clipboard, launches an editor or sends a notification. Drag to select a rectangle, click a window, or click empty space to select that monitor. `--area` restricts selection to drags and `--window` to windows. Escape or right-click cancels with status 3 and no stdout.
+
+The default preview is frozen. Add `--live` to keep the desktop moving under the selection mask. Live selection does not request screencopy buffers; window hit boxes still reflect the layout when selection started. The overlay is removed before the geometry is printed. Screenshots and geometry selection share the same per-instance lock and appearance settings.
+
+```sh
+# Pass the rectangle to a separate recorder; cancel without starting it.
+geometry=$(freeze-shot select --live) || exit $?
+wf-recorder -g "$geometry" -f recording.mkv
+
+# Other selection modes:
+freeze-shot select --area
+freeze-shot select --live --window
+```
+
+Selection can span monitors. For a single-output recorder such as `wf-recorder`, stay on one monitor or clip the result in the caller. Selecting a window returns a fixed rectangle; it does not track subsequent window movement. Video, audio and encoding are handled by the recorder, not freeze-shot.
 
 ## Multiple Hyprland instances and SSH
 

@@ -38,6 +38,19 @@ fn click_and_drag() {
     assert_eq!(select("area", (21, 21), None, &[], 3), None);
 }
 #[test]
+fn geometry_selection_prefers_windows_and_falls_back_to_a_monitor() {
+    let window = Rect::new(-80, 10, 40, 40);
+    let monitor = Rect::new(-100, 0, 100, 100);
+    let boxes = [window, monitor];
+    assert_eq!(select("select", (-60, 20), None, &boxes, 3), Some(window));
+    assert_eq!(select("select", (-90, 20), None, &boxes, 3), Some(monitor));
+    assert_eq!(
+        select("select", (-60, 20), Some((-90, 10)), &boxes, 3),
+        Some(Rect::new(-90, 10, 30, 10))
+    );
+    assert_eq!(select("window", (-90, 20), None, &[window], 3), None);
+}
+#[test]
 fn span_negative_origin() {
     let s = select("area", (-50, 20), Some((30, 100)), &[], 3).unwrap();
     assert_eq!(

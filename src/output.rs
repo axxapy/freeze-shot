@@ -7,7 +7,7 @@ use anyhow::{Context, Result, bail, ensure};
 use std::{
     env,
     fs::{self, File},
-    io,
+    io::{self, Write},
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     process::Stdio,
@@ -17,6 +17,7 @@ use std::{
 use crate::session::Session;
 
 pub enum Target {
+    Geometry,
     File(Option<PathBuf>),
     Stdout,
     Clipboard,
@@ -143,6 +144,17 @@ impl Plan {
     pub fn deliver(self, cfg: &Config, session: &Session, (sel, frames): Capture) -> Result<()> {
         let start = Instant::now();
         let (path, file) = match self.target {
+            Target::Geometry => {
+                writeln!(
+                    io::stdout().lock(),
+                    "{},{} {}x{}",
+                    sel.x,
+                    sel.y,
+                    sel.w,
+                    sel.h
+                )?;
+                return Ok(());
+            }
             Target::Stdout => return pixels::write_png(io::stdout().lock(), sel, &frames),
             Target::Clipboard => {
                 let mut png = Vec::new();

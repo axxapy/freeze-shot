@@ -49,6 +49,14 @@ fn capture_requires_hyprland_before_connecting_to_wayland() {
 fn invalid_requests_do_not_capture() {
     for (args, code) in [
         (vec!["region", "--output", "DP-1"], 2),
+        (vec!["region", "--live"], 2),
+        (vec!["full", "--area"], 2),
+        (vec!["select", "--area", "--window"], 2),
+        (vec!["select", "--live", "-o", "-"], 2),
+        (vec!["select", "out.png"], 2),
+        (vec!["select", "--clipboard-only"], 2),
+        (vec!["select", "--annotate"], 2),
+        (vec!["select", "--notify"], 2),
         (vec!["full", "-o", "-", "--annotate"], 2),
         (vec!["full", "--config", "/nonexistent/config.toml"], 1),
         (vec!["full", "--background-opacity", "2"], 1),

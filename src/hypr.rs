@@ -66,7 +66,7 @@ pub fn layout(session: &Session, mode: &str) -> io::Result<Layout> {
     let Value::Array(monitors) = query(session, "monitors")? else {
         return Err(io::ErrorKind::InvalidData.into());
     };
-    let boxes = if matches!(mode, "region" | "window" | "smoke") {
+    let boxes = if matches!(mode, "region" | "select" | "window" | "smoke") {
         let clients = query(session, "clients")?;
         windows(
             &monitors,
