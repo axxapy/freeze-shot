@@ -2,7 +2,9 @@ use std::process::Command;
 
 fn cli() -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_freeze-shot"));
-    cmd.env_clear().env("HOME", "/nonexistent");
+    cmd.env_clear()
+        .env("HOME", "/nonexistent")
+        .env("XDG_RUNTIME_DIR", "/nonexistent/freeze-shot-runtime");
     cmd
 }
 
@@ -13,6 +15,13 @@ fn help_and_version_work_without_a_session() {
         assert!(out.status.success());
         assert!(String::from_utf8_lossy(&out.stdout).contains("freeze-shot"));
     }
+}
+
+#[test]
+fn missing_runtime_directory_means_no_instances() {
+    let out = cli().arg("--list-instances").output().unwrap();
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stdout).contains("No running Hyprland instances"));
 }
 
 #[test]

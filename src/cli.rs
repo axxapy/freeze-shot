@@ -1,12 +1,12 @@
 use crate::{
     config::{Config, Cursor, expand},
-    doctor, output,
+    doctor, output, session,
 };
 use anyhow::{Context, Result};
 use clap::Parser;
 use rustix::fs::{FlockOperation, flock};
 use std::{
-    env, fs::File, os::unix::fs::OpenOptionsExt, path::PathBuf, process::ExitCode, sync::mpsc,
+    fs::File, os::unix::fs::OpenOptionsExt, path::PathBuf, process::ExitCode, sync::mpsc,
     time::Duration,
 };
 
@@ -32,6 +32,12 @@ pub struct Args {
     /// Load this TOML file instead of the XDG config.
     #[arg(short, long)]
     config: Option<PathBuf>,
+    /// List this user's Hyprland instances without capturing.
+    #[arg(long, exclusive = true)]
+    list_instances: bool,
+    /// Select a Hyprland instance by index or full signature.
+    #[arg(long, value_name = "ID|SIGNATURE")]
+    instance: Option<String>,
     /// Check the session, outputs, protocols and optional integrations without capturing.
     #[arg(long)]
     doctor: bool,
@@ -138,15 +144,13 @@ impl Args {
         })
     }
 }
-fn lock() -> Result<Option<File>> {
-    let dir = env::var_os("XDG_RUNTIME_DIR")
-        .context("XDG_RUNTIME_DIR is unset; run inside a Hyprland session")?;
+fn lock(session: &session::Session) -> Result<Option<File>> {
     let f = File::options()
         .create(true)
         .truncate(false)
         .mode(0o600)
         .write(true)
-        .open(PathBuf::from(dir).join("freeze-shot.lock"))
+        .open(session.dir().join("freeze-shot.lock"))
         .context("opening selection lock")?;
     match flock(&f, FlockOperation::NonBlockingLockExclusive) {
         Err(rustix::io::Errno::WOULDBLOCK) => Ok(None),
@@ -156,21 +160,24 @@ fn lock() -> Result<Option<File>> {
 }
 pub fn run() -> Result<ExitCode> {
     let args = Args::parse();
+    if args.list_instances {
+        session::list()?;
+        return Ok(ExitCode::SUCCESS);
+    }
     let cfg = args.configure()?;
     let style = cfg.validate()?;
     if args.doctor {
-        return doctor::run(&cfg);
+        return doctor::run(&cfg, args.instance.as_deref());
     }
     let mode = args.mode.as_deref().unwrap_or("region");
-    let plan = args.plan(&cfg, mode)?;
-    for key in ["HYPRLAND_INSTANCE_SIGNATURE", "XDG_RUNTIME_DIR"] {
-        anyhow::ensure!(
-            env::var_os(key).is_some_and(|v| !v.is_empty()),
-            "freeze-shot requires a Hyprland session ({key} is unset); run freeze-shot --doctor"
-        );
+    let mut plan = args.plan(&cfg, mode)?;
+    let session = session::resolve(args.instance.as_deref())?;
+    // The user's D-Bus notification service may belong to another desktop.
+    if !session.current() && !args.notify {
+        plan.notify = false;
     }
     let guard = if !matches!(mode, "full" | "focused" | "active") {
-        let Some(f) = lock()? else {
+        let Some(f) = lock(&session)? else {
             eprintln!("freeze-shot: another selector is active");
             return Ok(4.into());
         };
@@ -188,6 +195,7 @@ pub fn run() -> Result<ExitCode> {
         }
     });
     let capture = crate::capture(
+        &session,
         if mode == "annotate" { "region" } else { mode },
         args.output.as_deref(),
         style,
@@ -198,7 +206,7 @@ pub fn run() -> Result<ExitCode> {
     let Some(frames) = capture? else {
         return Ok(3.into());
     };
-    plan.deliver(&cfg, frames)?;
+    plan.deliver(&cfg, &session, frames)?;
     Ok(ExitCode::SUCCESS)
 }
 #[cfg(test)]

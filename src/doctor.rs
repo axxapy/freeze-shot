@@ -1,10 +1,7 @@
-use crate::{App, config::Config, hypr, output};
+use crate::{App, config::Config, hypr, output, session};
 use anyhow::{Result, ensure};
-use std::{env, process::ExitCode};
-use wayland_client::{
-    Connection,
-    globals::{GlobalList, registry_queue_init},
-};
+use std::process::ExitCode;
+use wayland_client::globals::{GlobalList, registry_queue_init};
 
 const REQUIRED: &[(&str, u32)] = &[
     ("wl_compositor", 1),
@@ -30,19 +27,25 @@ pub fn check(globals: &GlobalList) -> Result<()> {
     }
     Ok(())
 }
-pub fn run(cfg: &Config) -> Result<ExitCode> {
+pub fn run(cfg: &Config, selector: Option<&str>) -> Result<ExitCode> {
     println!(
         "freeze-shot {}\nConfiguration: valid\nSave directory: {}",
         env!("CARGO_PKG_VERSION"),
         cfg.directory()?.display()
     );
     let mut ok = true;
-    for var in ["XDG_RUNTIME_DIR", "HYPRLAND_INSTANCE_SIGNATURE"] {
-        let set = env::var_os(var).is_some_and(|v| !v.is_empty());
-        ok &= set;
-        println!("{var}: {}", if set { "set" } else { "missing" });
-    }
-    match Connection::connect_to_env() {
+    let session = match session::resolve(selector) {
+        Ok(s) => s,
+        Err(e) => {
+            println!("Session: {e:#}\nWayland: unavailable\nHyprland IPC: unavailable");
+            return Ok(ExitCode::FAILURE);
+        }
+    };
+    println!(
+        "Instance: {} (PID {})\nWayland display: {}",
+        session.signature, session.pid, session.display
+    );
+    match session.wayland() {
         Err(e) => {
             ok = false;
             println!("Wayland: unavailable ({e})")
@@ -70,7 +73,7 @@ pub fn run(cfg: &Config) -> Result<ExitCode> {
             }
         },
     }
-    match hypr::layout("region") {
+    match hypr::layout(&session, "region") {
         Ok(layout) if !layout.monitors.is_empty() => {
             println!("Hyprland IPC: ok\nOutputs:");
             for m in layout.monitors {

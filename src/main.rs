@@ -5,6 +5,7 @@ mod hypr;
 mod output;
 mod overlay;
 mod pixels;
+mod session;
 #[cfg(test)]
 mod tests;
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -393,6 +394,7 @@ fn geometry(o: &Output, m: &serde_json::Value) -> Result<Rect> {
     Ok(r)
 }
 fn capture(
+    session: &session::Session,
     mode: &str,
     monitor: Option<&str>,
     style: config::Style,
@@ -402,8 +404,10 @@ fn capture(
     let trace = std::env::var_os("FREEZE_TRACE").is_some();
     let direct = matches!(mode, "full" | "focused" | "active");
     let request = mode.to_owned();
-    let layout = std::thread::spawn(move || hypr::layout(&request));
-    let conn = Connection::connect_to_env()
+    let ipc = session.clone();
+    let layout = std::thread::spawn(move || hypr::layout(&ipc, &request));
+    let conn = session
+        .wayland()
         .context("connecting to Wayland; run freeze-shot --doctor inside Hyprland")?;
     let (globals, mut queue) =
         registry_queue_init::<App>(&conn).context("reading Wayland registry")?;

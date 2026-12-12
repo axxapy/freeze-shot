@@ -1,21 +1,12 @@
-use super::Rect;
+use super::{Rect, session::Session};
 use serde_json::Value;
 use std::{
-    env,
     io::{self, Write},
-    os::unix::net::UnixStream,
-    path::PathBuf,
     time::Duration,
 };
 
-fn query(endpoint: &str) -> io::Result<Value> {
-    let runtime = env::var_os("XDG_RUNTIME_DIR").ok_or(io::ErrorKind::NotFound)?;
-    let instance = env::var_os("HYPRLAND_INSTANCE_SIGNATURE").ok_or(io::ErrorKind::NotFound)?;
-    let socket = PathBuf::from(runtime)
-        .join("hypr")
-        .join(instance)
-        .join(".socket.sock");
-    let mut stream = UnixStream::connect(socket)?;
+fn query(session: &Session, endpoint: &str) -> io::Result<Value> {
+    let mut stream = session.ipc()?;
     stream.set_read_timeout(Some(Duration::from_secs(3)))?;
     stream.write_all(format!("j/{endpoint}").as_bytes())?;
     Ok(serde_json::from_reader(io::BufReader::new(stream))?)
@@ -71,12 +62,12 @@ pub struct Layout {
     pub boxes: Vec<Rect>,
     pub active: Option<Rect>,
 }
-pub fn layout(mode: &str) -> io::Result<Layout> {
-    let Value::Array(monitors) = query("monitors")? else {
+pub fn layout(session: &Session, mode: &str) -> io::Result<Layout> {
+    let Value::Array(monitors) = query(session, "monitors")? else {
         return Err(io::ErrorKind::InvalidData.into());
     };
     let boxes = if matches!(mode, "region" | "window" | "smoke") {
-        let clients = query("clients")?;
+        let clients = query(session, "clients")?;
         windows(
             &monitors,
             clients.as_array().ok_or(io::ErrorKind::InvalidData)?,
@@ -85,7 +76,7 @@ pub fn layout(mode: &str) -> io::Result<Layout> {
         vec![]
     };
     let active = if mode == "active" {
-        rect(&query("activewindow")?)
+        rect(&query(session, "activewindow")?)
     } else {
         None
     };

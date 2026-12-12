@@ -10,9 +10,11 @@ use std::{
     io,
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
     time::Instant,
 };
+
+use crate::session::Session;
 
 pub enum Target {
     File(Option<PathBuf>),
@@ -68,9 +70,10 @@ fn reserve(dir: &Path, name: &str) -> Result<(PathBuf, File)> {
     }
     bail!("too many collisions for {name}")
 }
-fn clipboard(cfg: &Config, data: impl io::Read) -> Result<()> {
+fn clipboard(cfg: &Config, session: &Session, data: impl io::Read) -> Result<()> {
     let cmd = &cfg.clipboard.command;
-    let mut child = Command::new(expand(Path::new(&cmd[0]))?)
+    let mut child = session
+        .command(expand(Path::new(&cmd[0]))?)
         .args(&cmd[1..])
         .stdin(Stdio::piped())
         .spawn()
@@ -85,12 +88,12 @@ fn clipboard(cfg: &Config, data: impl io::Read) -> Result<()> {
     sent?;
     Ok(())
 }
-fn annotate(cfg: &Config, path: &Path) -> Result<()> {
+fn annotate(cfg: &Config, session: &Session, path: &Path) -> Result<()> {
     let cmd = &cfg.annotation.command;
     let path = fs::canonicalize(path)?;
     let mut output = path.file_stem().context("missing filename")?.to_owned();
     output.push("-annotated.png");
-    let mut child = Command::new(expand(Path::new(&cmd[0]))?);
+    let mut child = session.command(expand(Path::new(&cmd[0]))?);
     for arg in &cmd[1..] {
         match arg.as_str() {
             "{file}" => child.arg(&path),
@@ -104,8 +107,14 @@ fn annotate(cfg: &Config, path: &Path) -> Result<()> {
     ensure!(status.success(), "{} exited with {status}", cmd[0]);
     Ok(())
 }
-fn notify(cfg: &Config, path: &Path, copied: bool, action: bool) -> Result<bool> {
-    let mut cmd = Command::new("notify-send");
+fn notify(
+    cfg: &Config,
+    session: &Session,
+    path: &Path,
+    copied: bool,
+    action: bool,
+) -> Result<bool> {
+    let mut cmd = session.command("notify-send");
     cmd.args(["-a", "freeze-shot", "-e"]);
     if cfg.notifications.thumbnail {
         cmd.arg("-i").arg(fs::canonicalize(path)?);
@@ -131,7 +140,7 @@ fn notify(cfg: &Config, path: &Path, copied: bool, action: bool) -> Result<bool>
     Ok(reply.stdout.trim_ascii() == b"default")
 }
 impl Plan {
-    pub fn deliver(self, cfg: &Config, (sel, frames): Capture) -> Result<()> {
+    pub fn deliver(self, cfg: &Config, session: &Session, (sel, frames): Capture) -> Result<()> {
         let start = Instant::now();
         let (path, file) = match self.target {
             Target::Stdout => return pixels::write_png(io::stdout().lock(), sel, &frames),
@@ -139,7 +148,7 @@ impl Plan {
                 let mut png = Vec::new();
                 pixels::write_png(&mut png, sel, &frames)?;
                 drop(frames);
-                return clipboard(cfg, &png[..]).context("clipboard-only capture failed");
+                return clipboard(cfg, session, &png[..]).context("clipboard-only capture failed");
             }
             Target::File(Some(path)) => {
                 let f = new_file(&path).with_context(|| format!("creating {}", path.display()))?;
@@ -163,7 +172,7 @@ impl Plan {
         let copied = self.copy
             && match File::open(&path)
                 .map_err(anyhow::Error::from)
-                .and_then(|f| clipboard(cfg, f))
+                .and_then(|f| clipboard(cfg, session, f))
             {
                 Ok(()) => true,
                 Err(e) => {
@@ -172,12 +181,12 @@ impl Plan {
                 }
             };
         let clicked = self.notify
-            && notify(cfg, &path, copied, !self.annotate).unwrap_or_else(|e| {
+            && notify(cfg, session, &path, copied, !self.annotate).unwrap_or_else(|e| {
                 eprintln!("freeze-shot: notifications unavailable: {e:#}");
                 false
             });
         if self.annotate || clicked {
-            annotate(cfg, &path)
+            annotate(cfg, session, &path)
                 .with_context(|| format!("saved {}, but annotation failed", path.display()))?
         }
         Ok(())
