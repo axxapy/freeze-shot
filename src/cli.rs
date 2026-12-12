@@ -38,9 +38,21 @@ pub struct Args {
     /// Capture one named monitor (full or smoke mode).
     #[arg(long, value_name = "MONITOR")]
     output: Option<String>,
-    /// Load this TOML file instead of the XDG config.
-    #[arg(short, long)]
+    /// Load a Hyprlang file instead of ~/.config/hypr/freeze-shot.conf.
+    #[arg(short, long, conflicts_with = "no_config")]
     config: Option<PathBuf>,
+    /// Ignore configuration files and use built-in defaults plus CLI options.
+    #[arg(long)]
+    no_config: bool,
+    /// Validate settings without connecting to a compositor.
+    #[arg(long, conflicts_with_all=["print_config","doctor","mode"])]
+    check_config: bool,
+    /// Print settings after variable expansion and CLI overrides, without capturing.
+    #[arg(long, conflicts_with_all=["doctor","mode"])]
+    print_config: bool,
+    /// Print the built-in Hyprlang example without reading user settings.
+    #[arg(long, exclusive = true)]
+    default_config: bool,
     /// List this user's Hyprland instances without capturing.
     #[arg(long, exclusive = true)]
     list_instances: bool,
@@ -98,10 +110,25 @@ pub struct Args {
 }
 impl Args {
     fn configure(&self) -> Result<Config> {
-        let mut cfg = Config::load(self.config.as_deref())?;
+        let mut cfg = if self.no_config {
+            Config::defaults()?
+        } else {
+            Config::load(self.config.as_deref())?
+        };
         macro_rules! apply {($section:ident:$($field:ident),+)=>{$(if let Some(v)=&self.$field {cfg.$section.$field=v.clone();})+}}
         apply!(general:timeout,drag_threshold);
-        apply!(appearance:border_color,border_width,background_color,background_opacity,cursor);
+        apply!(appearance:border_width,cursor);
+        cfg.appearance.override_colors(
+            self.border_color.as_deref(),
+            self.background_color.as_deref(),
+            self.background_opacity,
+        )?;
+        if self.clipboard || self.no_clipboard {
+            cfg.clipboard.enabled = self.clipboard;
+        }
+        if self.notify || self.no_notify {
+            cfg.notifications.enabled = self.notify;
+        }
         apply!(output:filename);
         if self.directory.is_some() {
             cfg.output.directory.clone_from(&self.directory)
@@ -200,12 +227,24 @@ fn lock(session: &session::Session) -> Result<Option<File>> {
 }
 pub fn run() -> Result<ExitCode> {
     let args = Args::parse();
+    if args.default_config {
+        print!("{}", crate::config::DEFAULTS);
+        return Ok(ExitCode::SUCCESS);
+    }
     if args.list_instances {
         session::list()?;
         return Ok(ExitCode::SUCCESS);
     }
     let cfg = args.configure()?;
     let style = cfg.validate()?;
+    if args.check_config {
+        println!("Configuration OK");
+        return Ok(ExitCode::SUCCESS);
+    }
+    if args.print_config {
+        print!("{}", cfg.render()?);
+        return Ok(ExitCode::SUCCESS);
+    }
     if args.doctor {
         return doctor::run(&cfg, args.instance.as_deref());
     }
@@ -261,7 +300,7 @@ mod tests {
             ("--live", "select"),
         ] {
             let args = Args::try_parse_from(["freeze-shot", "select", flag]).unwrap();
-            let plan = args.plan(&Config::default(), "select").unwrap();
+            let plan = args.plan(&Config::defaults().unwrap(), "select").unwrap();
             assert_eq!(args.selection_mode("select"), mode);
             assert!(matches!(plan.target, output::Target::Geometry));
             assert!(!plan.copy && !plan.annotate && !plan.notify);
@@ -273,7 +312,7 @@ mod tests {
             "freeze-shot",
             "region",
             "--config",
-            "config.example.toml",
+            "freeze-shot.conf",
             "--border-width",
             "7",
             "--no-notify",

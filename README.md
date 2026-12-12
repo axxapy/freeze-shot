@@ -8,7 +8,7 @@ Need coordinates instead of a PNG? Use [`freeze-shot select`](#standalone-select
 
 ## Build and install
 
-From [GitHub Releases](https://github.com/axxapy/freeze-shot/releases), download `freeze-shot-linux-x86_64.tar.gz` (Intel/AMD) or `freeze-shot-linux-aarch64.tar.gz` (ARM64) and its matching `.sha256` file. Both binaries are built on native Ubuntu 24.04 runners and use glibc. In the download directory:
+From [GitHub Releases](https://github.com/axxapy/freeze-shot/releases), download `freeze-shot-linux-x86_64.tar.gz` (Intel/AMD) or `freeze-shot-linux-aarch64.tar.gz` (ARM64) and its matching `.sha256` file. Both binaries are built on native Ubuntu 24.04 runners and use glibc. Starting with 0.2, install the system Hyprlang library (`libhyprlang.so.2`) and a compatible C++ runtime before running a prebuilt binary. In the download directory:
 
 ```sh
 package="freeze-shot-linux-$(uname -m)"
@@ -18,7 +18,7 @@ install -Dm755 "$package/freeze-shot" "$HOME/.local/bin/freeze-shot"
 "$HOME/.local/bin/freeze-shot" --doctor
 ```
 
-On Linux with a recent stable Rust toolchain, run `cargo build --release --locked` and try `./target/release/freeze-shot --doctor` in your Hyprland session. To install locally, run `cargo install --path . --locked` and put Cargo's bin directory on `PATH`. No service or root privileges required.
+To build from source, install a recent stable Rust toolchain, a C++23 compiler with `<print>` support, pkg-config and libhyprlang development files (≥0.5, tested with 0.6.8). On Arch the packages are `rust`, `gcc`, `pkgconf` and `hyprlang`. Run `cargo build --release --locked` and try `./target/release/freeze-shot --doctor` in your Hyprland session. To install locally, run `cargo install --path . --locked` and put Cargo's bin directory on `PATH`. No service or root privileges required.
 
 **Hyprland is the only supported compositor.** Even full-screen captures use Hyprland IPC to place monitors correctly. Window selection respects the visible special workspace on each monitor instead of offering windows underneath it. Run it inside that session or select an instance explicitly. It needs the current user's Hyprland IPC and Wayland sockets, Wayland shared memory, screencopy (`zwlr_screencopy_manager_v1`), layer-shell, viewporter, subcompositor, seat and `wl_output` v4. Cursor shape is optional. `--doctor` checks advertised capabilities, IPC and executable discovery without taking a screenshot. It cannot test compositor capture permissions or notification delivery.
 
@@ -83,9 +83,46 @@ Clipboard and editor commands inherit the selected display, runtime directory an
 
 ## Configuration
 
-No configuration file is needed. Copy [config.example.toml](config.example.toml) to `$XDG_CONFIG_HOME/freeze-shot/config.toml` (normally `~/.config/freeze-shot/config.toml`) or use `--config PATH`. Built-in defaults are overridden first by TOML, then by CLI flags. Unknown keys are errors. Set `--directory` and `--filename` to customize automatic file naming. Only PNG is supported. The filename is a strftime basename, not a path. Colors use `#RRGGBB`; opacity is 0–1. Border width is 0–128 logical pixels, drag threshold 1–128, timeout 1–86400 seconds.
+Freeze-shot reads native Hyprlang from `$XDG_CONFIG_HOME/hypr/freeze-shot.conf` (normally `~/.config/hypr/freeze-shot.conf`) on every launch. No file, daemon or reload is required. The shipped [freeze-shot.conf](freeze-shot.conf) is also the built-in configuration. Omitted keys keep their defaults. Later assignments override earlier ones, and command-line flags take precedence.
 
-Commands are argument arrays, not shell expressions. Only use trusted configuration: it can run programs and give them screenshot data. The clipboard command reads PNG on stdin. The annotation command takes `{file}` as a separate argument; optional `{output}` expands to the sibling `-annotated.png` path. A leading `~/` works in the executable path and output directory. Screenshots may contain sensitive information; disable copying and notifications (or thumbnails alone) if appropriate.
+```sh
+freeze-shot --default-config                       # print the example
+freeze-shot --check-config                         # validate without opening a display
+freeze-shot --config ./theme.conf --check-config   # validate an alternate file
+freeze-shot --print-config                         # inspect resolved settings
+freeze-shot --no-config region                      # ignore user settings for one invocation
+```
+
+Define variables and settings directly in `freeze-shot.conf`:
+
+```ini
+$accent = rgb(89b4fa)
+
+appearance {
+    border_color = $accent
+    border_width = 3
+    background_color = rgba(11111b99)
+}
+
+selection {
+    drag_threshold = 3
+}
+```
+
+Keep all settings in one file. Freeze-shot registers no custom directives. In particular, `source` does not include another file, even if the installed libhyprlang accepts the line without an error.
+
+- `general.timeout`: 1–86400 seconds. `selection.drag_threshold`: 1–128 logical pixels.
+- `appearance`: `border_width` (0–128, 0 hides it), `border_color` and `background_color` (`rgb(RRGGBB)` or `rgba(RRGGBBAA)`), and `cursor` (`crosshair`, `default`, `pointer`). CLI colors still use `'#RRGGBB'`. `--background-opacity` (0–1) overrides the background alpha.
+- `output`: optional `directory`, a `strftime` basename in `filename` and `format = png`. `--directory` and `--filename` override automatic file naming.
+- `clipboard.enabled`, `notifications.enabled`, `notifications.thumbnail` and `notifications.annotation_action` accept `true` or `false`. Disable copying and thumbnails for sensitive content.
+
+`clipboard.command` reads PNG on stdin. `annotation.command` takes `{file}` as a separate argument; optional `{output}` expands to the sibling `-annotated.png` path. Use quotes for arguments containing spaces. Arguments are split after Hyprlang variable expansion and passed directly to the program, not interpreted by a shell. A leading `~/` works in the executable path and output directory. Only load trusted files: commands can receive screenshot data, and `--print-config` can expose expanded values.
+
+```ini
+annotation {
+    command = satty -f "{file}" -o "{output}"
+}
+```
 
 Example Hyprland Lua bindings (use your compositor version's syntax):
 

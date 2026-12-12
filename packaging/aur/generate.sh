@@ -29,7 +29,7 @@ if [[ $2 == --bin ]]; then
             echo "Checksum mismatch for $base.tar.gz" >&2
             exit 1
         }
-        bsdtar -tf "$archive" "$base/"{freeze-shot,LICENSE,README.md,config.example.toml} >/dev/null
+        bsdtar -tf "$archive" "$base/"{freeze-shot,LICENSE,README.md,freeze-shot.conf} >/dev/null
         sums[$arch]=$sum
     done
     mkdir -p "$dest"

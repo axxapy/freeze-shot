@@ -1,13 +1,65 @@
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use chrono::format::{Item, StrftimeItems};
-use serde::Deserialize;
+use clap::ValueEnum;
 use std::{
-    env, fs, io,
+    env,
+    ffi::{CStr, CString, c_char},
+    fs,
     path::{Path, PathBuf},
 };
 
-#[derive(Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+pub const DEFAULTS: &str = include_str!("../freeze-shot.conf");
+
+// Keep in sync with Settings in hyprlang.cpp. No C++ objects cross the boundary.
+#[repr(C)]
+struct Raw {
+    timeout: i64,
+    threshold: i64,
+    border: i64,
+    background: i64,
+    width: i64,
+    clipboard: i64,
+    notifications: i64,
+    thumbnail: i64,
+    action: i64,
+    cursor: [u8; 32],
+    directory: [u8; 4096],
+    filename: [u8; 4096],
+    format: [u8; 32],
+    copy_command: [u8; 4096],
+    annotation_command: [u8; 4096],
+}
+unsafe extern "C" {
+    fn freeze_shot_config(
+        defaults: *const c_char,
+        path: *const c_char,
+        out: *mut Raw,
+        size: usize,
+        error: *mut c_char,
+        capacity: usize,
+    ) -> i32;
+}
+
+fn text(bytes: &[u8]) -> Result<&str> {
+    Ok(CStr::from_bytes_until_nul(bytes)?.to_str()?)
+}
+fn flag(name: &str, value: i64) -> Result<bool> {
+    match value {
+        0 => Ok(false),
+        1 => Ok(true),
+        _ => bail!("{name} must be true or false"),
+    }
+}
+fn command(name: &str, bytes: &[u8]) -> Result<Vec<String>> {
+    let words = shlex::split(text(bytes)?)
+        .with_context(|| format!("unclosed quote or dangling escape in {name}.command"))?;
+    ensure!(
+        words.first().is_some_and(|p| !p.trim().is_empty()),
+        "{name}.command must name an executable"
+    );
+    Ok(words)
+}
+
 pub struct Config {
     pub general: General,
     pub appearance: Appearance,
@@ -16,47 +68,21 @@ pub struct Config {
     pub notifications: Notifications,
     pub annotation: Annotation,
 }
-
-#[derive(Deserialize)]
-#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct General {
     pub timeout: u64,
     pub drag_threshold: i32,
 }
-impl Default for General {
-    fn default() -> Self {
-        Self {
-            timeout: 120,
-            drag_threshold: 3,
-        }
-    }
-}
-#[derive(Deserialize)]
-#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Appearance {
-    pub border_color: String,
+    pub border_color: u32,
     pub border_width: i32,
-    pub background_color: String,
-    pub background_opacity: f64,
+    pub background_color: u32,
     pub cursor: Cursor,
 }
-#[derive(Clone, Copy, Deserialize, clap::ValueEnum)]
-#[serde(rename_all = "lowercase")]
+#[derive(Clone, Copy, ValueEnum)]
 pub enum Cursor {
     Crosshair,
     Default,
     Pointer,
-}
-impl Default for Appearance {
-    fn default() -> Self {
-        Self {
-            border_color: "#89b4fa".into(),
-            border_width: 3,
-            background_color: "#11111b".into(),
-            background_opacity: 0.6,
-            cursor: Cursor::Crosshair,
-        }
-    }
 }
 #[derive(Clone, Copy)]
 pub struct Style {
@@ -72,90 +98,53 @@ fn rgb(s: &str) -> Result<u32> {
     );
     Ok(u32::from_str_radix(&s[1..], 16)?)
 }
+// Hyprlang stores straight ARGB, but Wayland ARGB8888 uses premultiplied channels.
+fn premultiply(color: u32) -> u32 {
+    let alpha = color >> 24;
+    let mut out = alpha << 24;
+    for shift in [0, 8, 16] {
+        out |= ((((color >> shift) & 255u32) * alpha + 127) / 255) << shift;
+    }
+    out
+}
 impl Appearance {
-    pub fn style(&self) -> Result<Style> {
-        ensure!(
-            (0..=128).contains(&self.border_width),
-            "border-width must be 0..128"
-        );
-        ensure!(
-            (0.0..=1.0).contains(&self.background_opacity),
-            "background-opacity must be 0..1"
-        );
-        let bg = rgb(&self.background_color).context("background-color")?;
-        let alpha = (self.background_opacity * 255.).round() as u32;
-        // Wayland ARGB8888 stores premultiplied channels.
-        let mut dim = alpha << 24;
-        for shift in [0, 8, 16] {
-            dim |= ((((bg >> shift) & 255u32) * alpha + 127) / 255) << shift;
+    pub fn override_colors(
+        &mut self,
+        border: Option<&str>,
+        background: Option<&str>,
+        opacity: Option<f64>,
+    ) -> Result<()> {
+        if let Some(v) = border {
+            self.border_color = 0xff000000 | rgb(v).context("border-color")?;
         }
-        Ok(Style {
-            dim,
-            border: 0xff000000 | rgb(&self.border_color).context("border-color")?,
-            width: self.border_width,
-            cursor: self.cursor,
-        })
+        if let Some(v) = background {
+            self.background_color =
+                (self.background_color & 0xff000000) | rgb(v).context("background-color")?;
+        }
+        if let Some(v) = opacity {
+            ensure!((0.0..=1.0).contains(&v), "background-opacity must be 0..1");
+            self.background_color =
+                (self.background_color & 0xffffff) | (((v * 255.).round() as u32) << 24);
+        }
+        Ok(())
     }
 }
-#[derive(Deserialize)]
-#[serde(default, deny_unknown_fields)]
 pub struct Output {
     pub directory: Option<PathBuf>,
     pub filename: String,
     pub format: String,
 }
-impl Default for Output {
-    fn default() -> Self {
-        Self {
-            directory: None,
-            filename: "%Y-%m-%d %H-%M-%S".into(),
-            format: "png".into(),
-        }
-    }
-}
-#[derive(Deserialize)]
-#[serde(default, deny_unknown_fields)]
 pub struct Clipboard {
     pub enabled: bool,
     pub command: Vec<String>,
 }
-impl Default for Clipboard {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            command: vec!["wl-copy".into(), "--type".into(), "image/png".into()],
-        }
-    }
-}
-#[derive(Deserialize)]
-#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Notifications {
     pub enabled: bool,
     pub thumbnail: bool,
     pub annotation_action: bool,
 }
-impl Default for Notifications {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            thumbnail: true,
-            annotation_action: true,
-        }
-    }
-}
-#[derive(Deserialize)]
-#[serde(default, deny_unknown_fields)]
 pub struct Annotation {
     pub command: Vec<String>,
-}
-impl Default for Annotation {
-    fn default() -> Self {
-        Self {
-            command: ["satty", "-f", "{file}", "-o", "{output}"]
-                .map(String::from)
-                .into(),
-        }
-    }
 }
 
 fn home() -> Result<PathBuf> {
@@ -178,19 +167,82 @@ pub fn expand(p: &Path) -> Result<PathBuf> {
 }
 impl Config {
     pub fn load(explicit: Option<&Path>) -> Result<Self> {
-        let path = match explicit {
-            Some(p) => expand(p)?,
-            None => config_dir()?.join("freeze-shot/config.toml"),
-        };
-        let text = match fs::read_to_string(&path) {
-            Ok(t) => t,
-            Err(e) if explicit.is_none() && e.kind() == io::ErrorKind::NotFound => {
-                return Ok(Self::default());
+        let path = if let Some(p) = explicit {
+            expand(p)?
+        } else {
+            let path = config_dir()?.join("hypr/freeze-shot.conf");
+            if !path.try_exists()? {
+                return Self::defaults();
             }
-            Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+            path
         };
-        toml::from_str(&text)
-            .with_context(|| format!("invalid configuration in {}", path.display()))
+        ensure!(
+            path.is_file(),
+            "configuration is not a file: {}",
+            path.display()
+        );
+        Self::parse(&path).with_context(|| format!("invalid configuration in {}", path.display()))
+    }
+    pub fn defaults() -> Result<Self> {
+        Self::parse(Path::new(""))
+    }
+    fn parse(path: &Path) -> Result<Self> {
+        let path = CString::new(path.as_os_str().as_encoded_bytes())?;
+        let defaults = CString::new(DEFAULTS)?;
+        let mut raw = std::mem::MaybeUninit::<Raw>::zeroed();
+        let mut error = [0u8; 4096];
+        // SAFETY: input strings outlive this synchronous call. The C++ shim checks
+        // the output size, copies bounded strings, and catches all exceptions.
+        let raw = unsafe {
+            if freeze_shot_config(
+                defaults.as_ptr(),
+                path.as_ptr(),
+                raw.as_mut_ptr(),
+                size_of::<Raw>(),
+                error.as_mut_ptr().cast(),
+                error.len(),
+            ) != 0
+            {
+                bail!("{}", CStr::from_bytes_until_nul(&error)?.to_string_lossy());
+            }
+            raw.assume_init()
+        };
+        let directory = text(&raw.directory)?;
+        let cfg = Self {
+            general: General {
+                timeout: raw.timeout.try_into().context("invalid timeout")?,
+                drag_threshold: raw.threshold.try_into().context("invalid drag_threshold")?,
+            },
+            appearance: Appearance {
+                border_color: raw.border.try_into().context("invalid border_color")?,
+                background_color: raw
+                    .background
+                    .try_into()
+                    .context("invalid background_color")?,
+                border_width: raw.width.try_into().context("invalid border_width")?,
+                cursor: Cursor::from_str(text(&raw.cursor)?, false)
+                    .map_err(|_| anyhow::anyhow!("cursor must be crosshair, default or pointer"))?,
+            },
+            output: Output {
+                directory: (!directory.is_empty()).then(|| directory.into()),
+                filename: text(&raw.filename)?.into(),
+                format: text(&raw.format)?.into(),
+            },
+            clipboard: Clipboard {
+                enabled: flag("clipboard:enabled", raw.clipboard)?,
+                command: command("clipboard", &raw.copy_command)?,
+            },
+            notifications: Notifications {
+                enabled: flag("notifications:enabled", raw.notifications)?,
+                thumbnail: flag("notifications:thumbnail", raw.thumbnail)?,
+                annotation_action: flag("notifications:annotation_action", raw.action)?,
+            },
+            annotation: Annotation {
+                command: command("annotation", &raw.annotation_command)?,
+            },
+        };
+        cfg.validate()?;
+        Ok(cfg)
     }
     pub fn validate(&self) -> Result<Style> {
         ensure!(
@@ -199,7 +251,11 @@ impl Config {
         );
         ensure!(
             (1..=128).contains(&self.general.drag_threshold),
-            "drag-threshold must be 1..128"
+            "drag_threshold must be 1..128"
+        );
+        ensure!(
+            (0..=128).contains(&self.appearance.border_width),
+            "border_width must be 0..128"
         );
         ensure!(self.output.format == "png", "only PNG output is supported");
         ensure!(
@@ -208,16 +264,6 @@ impl Config {
                 && !StrftimeItems::new(&self.output.filename).any(|i| matches!(i, Item::Error)),
             "filename must be a valid strftime basename"
         );
-        for (name, command) in [
-            ("clipboard", &self.clipboard.command),
-            ("annotation", &self.annotation.command),
-        ] {
-            ensure!(
-                command.first().is_some_and(|p| !p.trim().is_empty())
-                    && !command.iter().any(|s| s.contains('\0')),
-                "invalid {name}.command: expected a nonempty argument array"
-            );
-        }
         ensure!(
             self.annotation
                 .command
@@ -226,7 +272,12 @@ impl Config {
                 .any(|a| a == "{file}"),
             "annotation.command needs a separate {{file}} argument"
         );
-        self.appearance.style()
+        Ok(Style {
+            dim: premultiply(self.appearance.background_color),
+            border: premultiply(self.appearance.border_color),
+            width: self.appearance.border_width,
+            cursor: self.appearance.cursor,
+        })
     }
     pub fn directory(&self) -> Result<PathBuf> {
         if let Some(p) = &self.output.directory {
@@ -250,30 +301,70 @@ impl Config {
         }
         Ok(home()?.join("Pictures/Screenshots"))
     }
-}
+    pub fn render(&self) -> Result<String> {
+        let appearance = &self.appearance;
+        let cursor = appearance
+            .cursor
+            .to_possible_value()
+            .context("invalid cursor")?;
+        let directory = self
+            .output
+            .directory
+            .as_ref()
+            .map(|p| format!("    directory = {}\n", p.display()))
+            .unwrap_or_default();
+        let quote = |cmd: &[String]| shlex::try_join(cmd.iter().map(String::as_str));
+        let out = format!(
+            r#"general {{
+    timeout = {timeout}
+}}
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn partial_config() {
-        let c: Config =
-            toml::from_str("[appearance]\nbackground-opacity=0.0\nborder-color='#010203'").unwrap();
-        let s = c.validate().unwrap();
-        assert_eq!((s.dim, s.border, s.width), (0, 0xff010203, 3));
-    }
-    #[test]
-    fn invalid() {
-        for txt in [
-            "[appearance]\nborder-color='red'",
-            "[general]\ntimeout=0",
-            "[clipboard]\ncommand=[]",
-            "[output]\nfilename='../x'",
-            "[appearance]\nbackground-opacity=nan",
-            "[output]\nfilename='%Q'",
-        ] {
-            assert!(toml::from_str::<Config>(txt).unwrap().validate().is_err());
-        }
-        assert!(toml::from_str::<Config>("[general]\ntimout=2").is_err());
+appearance {{
+    border_color = rgba({border:08x})
+    border_width = {width}
+    background_color = rgba({background:08x})
+    cursor = {cursor}
+}}
+
+selection {{
+    drag_threshold = {threshold}
+}}
+
+output {{
+{directory}    filename = {filename}
+    format = {format}
+}}
+
+clipboard {{
+    enabled = {copy}
+    command = {copy_command}
+}}
+
+notifications {{
+    enabled = {notify}
+    thumbnail = {thumbnail}
+    annotation_action = {action}
+}}
+
+annotation {{
+    command = {editor}
+}}
+"#,
+            timeout = self.general.timeout,
+            border = appearance.border_color.rotate_left(8),
+            width = appearance.border_width,
+            background = appearance.background_color.rotate_left(8),
+            cursor = cursor.get_name(),
+            threshold = self.general.drag_threshold,
+            filename = self.output.filename,
+            format = self.output.format,
+            copy = self.clipboard.enabled,
+            copy_command = quote(&self.clipboard.command)?,
+            notify = self.notifications.enabled,
+            thumbnail = self.notifications.thumbnail,
+            action = self.notifications.annotation_action,
+            editor = quote(&self.annotation.command)?,
+        );
+        Ok(out.replace('#', "##"))
     }
 }

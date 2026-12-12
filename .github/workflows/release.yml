@@ -64,6 +64,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - uses: ./.github/actions/hyprlang
       - name: Install stable Rust
         run: rustup toolchain install stable --profile minimal
       - name: Test
@@ -76,7 +77,8 @@ jobs:
           test "$(uname -m)" = "${{ matrix.arch }}"
           mkdir -p "dist/$PACKAGE"
           install -m 755 target/release/freeze-shot "dist/$PACKAGE/"
-          install -m 644 README.md LICENSE config.example.toml "dist/$PACKAGE/"
+          install -m 644 README.md LICENSE freeze-shot.conf "dist/$PACKAGE/"
+          target/release/freeze-shot --config freeze-shot.conf --check-config
           cd dist
           "./$PACKAGE/freeze-shot" --version
           tar -czf "$PACKAGE.tar.gz" "$PACKAGE"

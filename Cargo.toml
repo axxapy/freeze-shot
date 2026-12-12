@@ -1,6 +1,6 @@
 [package]
 name = "freeze-shot"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "Select regions and windows from a frozen Hyprland desktop"
 license = "MIT"
@@ -15,9 +15,12 @@ clap = { version = "4", features = ["derive"] }
 memmap2 = "0.9"
 png = "0.18"
 rustix = { version = "1", features = ["fs", "net", "process"] }
-serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-toml = "0.9"
+shlex = "2"
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+
+[build-dependencies]
+cc = "1"
+pkg-config = "0.3"

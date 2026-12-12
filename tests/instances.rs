@@ -6,6 +6,8 @@ use std::{
     process::{Command, Output},
 };
 
+mod common;
+
 struct Fixture {
     root: PathBuf,
     sockets: Vec<UnixListener>,
@@ -34,9 +36,8 @@ impl Fixture {
             .push(UnixListener::bind(self.root.join(display)).unwrap());
     }
     fn cli(&self) -> Command {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_freeze-shot"));
-        cmd.env_clear()
-            .env("HOME", &self.root)
+        let mut cmd = common::isolated_cli();
+        cmd.env("HOME", &self.root)
             .env("XDG_RUNTIME_DIR", &self.root);
         cmd
     }

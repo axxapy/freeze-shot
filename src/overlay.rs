@@ -164,7 +164,7 @@ impl Overlay {
 
 #[test]
 fn moving_mask_has_no_trailing_edges() {
-    let style = config::Appearance::default().style().unwrap();
+    let style = config::Config::defaults().unwrap().validate().unwrap();
     let mut data = vec![0; 32 * 24 * 4];
     let mut last = None;
     for r in [

@@ -6,7 +6,7 @@ pkgdesc='Select regions and windows from a frozen Hyprland desktop (prebuilt bin
 arch=('x86_64' 'aarch64')
 url='https://github.com/axxapy/freeze-shot'
 license=('MIT')
-depends=('glibc' 'libgcc' 'hyprland')
+depends=('glibc' 'libgcc' 'libstdc++' 'hyprland' 'hyprlang' 'libhyprlang.so=2-64')
 optdepends=('wl-clipboard: copy screenshots to the clipboard'
             'libnotify: desktop notifications'
             'satty: annotate saved screenshots')
@@ -25,5 +25,5 @@ package() {
     install -Dm755 freeze-shot "$pkgdir/usr/bin/freeze-shot"
     install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
     install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
-    install -Dm644 config.example.toml "$pkgdir/usr/share/doc/$pkgname/config.example.toml"
+    install -Dm644 freeze-shot.conf "$pkgdir/usr/share/doc/$pkgname/freeze-shot.conf"
 }

@@ -1,9 +1,9 @@
+mod common;
 use std::process::Command;
 
 fn cli() -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_freeze-shot"));
-    cmd.env_clear()
-        .env("HOME", "/nonexistent")
+    let mut cmd = common::isolated_cli();
+    cmd.env("HOME", "/nonexistent")
         .env("XDG_RUNTIME_DIR", "/nonexistent/freeze-shot-runtime");
     cmd
 }
@@ -58,7 +58,7 @@ fn invalid_requests_do_not_capture() {
         (vec!["select", "--annotate"], 2),
         (vec!["select", "--notify"], 2),
         (vec!["full", "-o", "-", "--annotate"], 2),
-        (vec!["full", "--config", "/nonexistent/config.toml"], 1),
+        (vec!["full", "--config", "/nonexistent/freeze-shot.conf"], 1),
         (vec!["full", "--background-opacity", "2"], 1),
         (vec!["full", "-o", "-"], 1),
     ] {
