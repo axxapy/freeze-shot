@@ -1,0 +1,229 @@
+use crate::{
+    config::{Config, Cursor, expand},
+    doctor, output,
+};
+use anyhow::{Context, Result};
+use clap::Parser;
+use rustix::fs::{FlockOperation, flock};
+use std::{
+    env, fs::File, os::unix::fs::OpenOptionsExt, path::PathBuf, process::ExitCode, sync::mpsc,
+    time::Duration,
+};
+
+#[derive(Parser)]
+#[command(
+    version,
+    about,
+    after_help = "Drag to select a region or click a window. Esc/right-click cancels.\nExit codes: 0 success, 1 failure, 2 invalid arguments, 3 cancelled, 4 busy, 124 timeout."
+)]
+pub struct Args {
+    /// Capture mode (default: region). Annotate opens a region directly in the editor.
+    #[arg(value_parser=["full","focused","active","region","area","window","annotate","smoke"])]
+    mode: Option<String>,
+    /// Compatibility alias for -o FILE.
+    #[arg(value_name = "FILE", conflicts_with = "file")]
+    path: Option<PathBuf>,
+    /// Write a new PNG file, or - for stdout. No implicit integrations.
+    #[arg(short = 'o', long = "file", value_name = "FILE")]
+    file: Option<PathBuf>,
+    /// Capture one named monitor (full or smoke mode).
+    #[arg(long, value_name = "MONITOR")]
+    output: Option<String>,
+    /// Load this TOML file instead of the XDG config.
+    #[arg(short, long)]
+    config: Option<PathBuf>,
+    /// Check the session, outputs, protocols and optional integrations without capturing.
+    #[arg(long)]
+    doctor: bool,
+    /// Copy PNG data without saving a file.
+    #[arg(long,conflicts_with_all=["file","path","annotate","no_clipboard","clipboard"])]
+    clipboard_only: bool,
+    /// Copy the saved file even if disabled by default.
+    #[arg(long, conflicts_with = "no_clipboard")]
+    clipboard: bool,
+    /// Skip automatic clipboard copying.
+    #[arg(long)]
+    no_clipboard: bool,
+    /// Show a desktop notification for a saved file.
+    #[arg(long, conflicts_with = "no_notify")]
+    notify: bool,
+    /// Skip desktop notifications.
+    #[arg(long)]
+    no_notify: bool,
+    /// Open the saved PNG in the configured annotation program.
+    #[arg(long)]
+    annotate: bool,
+    /// Cancel a stalled capture after 1–86400 seconds (default: 120).
+    #[arg(long, value_name = "SECONDS")]
+    timeout: Option<u64>,
+    /// Logical pixels before a click becomes a drag (default: 3).
+    #[arg(long)]
+    drag_threshold: Option<i32>,
+    /// Selection outline color (#RRGGBB).
+    #[arg(long)]
+    border_color: Option<String>,
+    /// Outline width in logical pixels; 0 hides the border.
+    #[arg(long)]
+    border_width: Option<i32>,
+    /// Color outside the selection (#RRGGBB).
+    #[arg(long)]
+    background_color: Option<String>,
+    /// Opacity outside the selection (0–1).
+    #[arg(long)]
+    background_opacity: Option<f64>,
+    /// Cursor during interactive selection, if supported.
+    #[arg(long)]
+    cursor: Option<Cursor>,
+    /// Directory for automatically named files.
+    #[arg(long,conflicts_with_all=["file","path","clipboard_only"])]
+    directory: Option<PathBuf>,
+    /// strftime basename (PNG extension added automatically).
+    #[arg(long,conflicts_with_all=["file","path","clipboard_only"])]
+    filename: Option<String>,
+}
+impl Args {
+    fn configure(&self) -> Result<Config> {
+        let mut cfg = Config::load(self.config.as_deref())?;
+        macro_rules! apply {($section:ident:$($field:ident),+)=>{$(if let Some(v)=&self.$field {cfg.$section.$field=v.clone();})+}}
+        apply!(general:timeout,drag_threshold);
+        apply!(appearance:border_color,border_width,background_color,background_opacity,cursor);
+        apply!(output:filename);
+        if self.directory.is_some() {
+            cfg.output.directory.clone_from(&self.directory)
+        }
+        Ok(cfg)
+    }
+    fn usage_error(&self, msg: &str) -> ! {
+        use clap::CommandFactory;
+        Self::command()
+            .error(clap::error::ErrorKind::ArgumentConflict, msg)
+            .exit()
+    }
+    fn plan(&self, cfg: &Config, mode: &str) -> Result<output::Plan> {
+        let file = self
+            .file
+            .as_ref()
+            .or(self.path.as_ref())
+            .map(|p| expand(p))
+            .transpose()?;
+        let stdout = file.as_deref() == Some(std::path::Path::new("-"));
+        let annotate = self.annotate || mode == "annotate";
+        if self.output.is_some() && !matches!(mode, "full" | "smoke") {
+            self.usage_error("--output MONITOR requires full or smoke")
+        }
+        if mode == "smoke" && file.is_none() {
+            self.usage_error("smoke requires an explicit output path")
+        }
+        if (stdout || self.clipboard_only) && (self.clipboard || self.notify || annotate) {
+            self.usage_error(
+                "stdout and --clipboard-only cannot be combined with file integrations",
+            )
+        }
+        let implicit = file.is_none() && !matches!(mode, "focused" | "active" | "annotate");
+        let copy = self.clipboard || (implicit && cfg.clipboard.enabled && !self.no_clipboard);
+        let notify =
+            self.notify || (implicit && cfg.notifications.enabled && !self.no_notify && !annotate);
+        let target = if self.clipboard_only {
+            output::Target::Clipboard
+        } else if stdout {
+            output::Target::Stdout
+        } else {
+            output::Target::File(file)
+        };
+        Ok(output::Plan {
+            target,
+            copy,
+            notify,
+            annotate,
+        })
+    }
+}
+fn lock() -> Result<Option<File>> {
+    let dir = env::var_os("XDG_RUNTIME_DIR")
+        .context("XDG_RUNTIME_DIR is unset; run inside a Hyprland session")?;
+    let f = File::options()
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .write(true)
+        .open(PathBuf::from(dir).join("freeze-shot.lock"))
+        .context("opening selection lock")?;
+    match flock(&f, FlockOperation::NonBlockingLockExclusive) {
+        Err(rustix::io::Errno::WOULDBLOCK) => Ok(None),
+        Err(e) => Err(e.into()),
+        Ok(()) => Ok(Some(f)),
+    }
+}
+pub fn run() -> Result<ExitCode> {
+    let args = Args::parse();
+    let cfg = args.configure()?;
+    let style = cfg.validate()?;
+    if args.doctor {
+        return doctor::run(&cfg);
+    }
+    let mode = args.mode.as_deref().unwrap_or("region");
+    let plan = args.plan(&cfg, mode)?;
+    for key in ["HYPRLAND_INSTANCE_SIGNATURE", "XDG_RUNTIME_DIR"] {
+        anyhow::ensure!(
+            env::var_os(key).is_some_and(|v| !v.is_empty()),
+            "freeze-shot requires a Hyprland session ({key} is unset); run freeze-shot --doctor"
+        );
+    }
+    let guard = if !matches!(mode, "full" | "focused" | "active") {
+        let Some(f) = lock()? else {
+            eprintln!("freeze-shot: another selector is active");
+            return Ok(4.into());
+        };
+        Some(f)
+    } else {
+        None
+    };
+    // Disconnecting also releases the Wayland grab and the advisory lock.
+    let (tx, rx) = mpsc::channel::<()>();
+    let timeout = cfg.general.timeout;
+    std::thread::spawn(move || {
+        if rx.recv_timeout(Duration::from_secs(timeout)) == Err(mpsc::RecvTimeoutError::Timeout) {
+            eprintln!("freeze-shot: capture timed out");
+            std::process::exit(124)
+        }
+    });
+    let capture = crate::capture(
+        if mode == "annotate" { "region" } else { mode },
+        args.output.as_deref(),
+        style,
+        cfg.general.drag_threshold,
+    );
+    drop(tx);
+    drop(guard);
+    let Some(frames) = capture? else {
+        return Ok(3.into());
+    };
+    plan.deliver(&cfg, frames)?;
+    Ok(ExitCode::SUCCESS)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn precedence() {
+        let a = Args::try_parse_from([
+            "freeze-shot",
+            "region",
+            "--config",
+            "config.example.toml",
+            "--border-width",
+            "7",
+            "--no-notify",
+        ])
+        .unwrap();
+        let cfg = a.configure().unwrap();
+        assert_eq!(cfg.validate().unwrap().width, 7);
+        assert!(!a.plan(&cfg, "region").unwrap().notify);
+    }
+    #[test]
+    fn incompatible_flags() {
+        assert!(
+            Args::try_parse_from(["freeze-shot", "full", "--clipboard-only", "-o", "-"]).is_err()
+        );
+    }
+}

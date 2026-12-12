@@ -1,0 +1,28 @@
+# Optional. Copy to ~/.config/freeze-shot/config.toml. All fields have defaults.
+[general]
+timeout = 120 # seconds
+drag-threshold = 3 # logical pixels
+
+[appearance]
+border-color = "#89b4fa"
+border-width = 3
+background-color = "#11111b"
+background-opacity = 0.6
+cursor = "crosshair" # crosshair, default or pointer
+
+[output]
+# directory = "~/Pictures/Screenshots" # defaults to XDG Pictures/Screenshots
+filename = "%Y-%m-%d %H-%M-%S"
+format = "png"
+
+[clipboard]
+enabled = true
+command = ["wl-copy", "--type", "image/png"]
+
+[notifications]
+enabled = true
+thumbnail = true
+annotation-action = true
+
+[annotation]
+command = ["satty", "-f", "{file}", "-o", "{output}"]

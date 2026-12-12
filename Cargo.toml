@@ -1,0 +1,23 @@
+[package]
+name = "freeze-shot"
+version = "0.1.0"
+edition = "2024"
+description = "Select regions and windows from a frozen Hyprland desktop"
+license = "MIT"
+readme = "README.md"
+keywords = ["hyprland", "wayland", "screenshot", "linux"]
+publish = false
+
+[dependencies]
+anyhow = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+clap = { version = "4", features = ["derive"] }
+memmap2 = "0.9"
+png = "0.18"
+rustix = { version = "1", features = ["fs", "event"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.9"
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
