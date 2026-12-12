@@ -8,6 +8,10 @@ readme = "README.md"
 keywords = ["hyprland", "wayland", "screenshot", "linux"]
 publish = false
 
+[features]
+# Release builds compile pinned source trees prepared by packaging/portable/prepare.sh.
+portable = []
+
 [dependencies]
 anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
@@ -22,5 +26,5 @@ wayland-protocols = { version = "0.32", features = ["client", "staging", "unstab
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 
 [build-dependencies]
-cc = "1"
+cc = "1.14"
 pkg-config = "0.3"

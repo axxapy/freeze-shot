@@ -8,7 +8,7 @@ Need coordinates instead of a PNG? Use [`freeze-shot select`](#standalone-select
 
 ## Build and install
 
-From [GitHub Releases](https://github.com/axxapy/freeze-shot/releases), download `freeze-shot-linux-x86_64.tar.gz` (Intel/AMD) or `freeze-shot-linux-aarch64.tar.gz` (ARM64) and its matching `.sha256` file. Both binaries are built on native Ubuntu 24.04 runners and use glibc. Starting with 0.2, install the system Hyprlang library (`libhyprlang.so.2`) and a compatible C++ runtime before running a prebuilt binary. In the download directory:
+From [GitHub Releases](https://github.com/axxapy/freeze-shot/releases), download `freeze-shot-linux-x86_64.tar.gz` (Intel/AMD) or `freeze-shot-linux-aarch64.tar.gz` (ARM64) and its matching `.sha256` file. The portable builds use native Ubuntu 24.04 runners. They still need a compatible glibc and a running Hyprland session, but starting with 0.2 they include the Hyprlang parser, the required hyprutils code and the GNU C++ runtime. No matching system Hyprlang ABI is required. In the download directory:
 
 ```sh
 package="freeze-shot-linux-$(uname -m)"
@@ -144,16 +144,16 @@ Pushing a tag like `v1.2.3` creates a draft GitHub release with generated notes.
 
 Each release includes two Arch package recipes alongside the Linux binaries and SHA-256 checksums. Choose **one** for x86-64 or ARM64:
 
-| Package           | Release download             | Installation method                                             |
-| ----------------- | ---------------------------- | --------------------------------------------------------------- |
-| `freeze-shot`     | `freeze-shot-aur.tar.gz`     | Compile and test the source pinned to the release commit.        |
-| `freeze-shot-bin` | `freeze-shot-bin-aur.tar.gz` | Verify and install the prebuilt binary. No Rust toolchain needed. |
+| Package           | Release download             | Installation method                                               |
+| ----------------- | ---------------------------- | ----------------------------------------------------------------- |
+| `freeze-shot`     | `freeze-shot-aur.tar.gz`     | Compile and test from source with the system's shared libhyprlang. |
+| `freeze-shot-bin` | `freeze-shot-bin-aur.tar.gz` | Install the verified portable binary without a Rust toolchain.      |
 
 Extract the chosen archive into an empty directory, inspect `PKGBUILD`, then run `makepkg -si` as a regular user. Both install `/usr/bin/freeze-shot`, so they cannot be installed together. Each archive includes `.SRCINFO` for AUR submission. The release workflow does not publish to the AUR.
 
 ## License
 
-[MIT](LICENSE).
+Freeze-shot itself is [MIT-licensed](LICENSE). It uses hyprlang under LGPL-3.0-only. Portable binaries include library notices and instructions in [RELINK.md](packaging/portable/RELINK.md). Download `freeze-shot-relink.tar.gz` from the same release for the corresponding project, native libraries, vendored Rust dependencies and build instructions. This kit supports an offline rebuild with modified library sources.
 
 ## Development
 
@@ -161,6 +161,15 @@ Extract the chosen archive into an empty directory, inspect `PKGBUILD`, then run
 cargo fmt --check
 cargo test --locked
 cargo clippy --locked --all-targets -- -D warnings
+```
+
+Ordinary Cargo builds and `cargo install` dynamically link system libhyprlang. To build the portable variant from a checkout on a native GNU/Linux host, install GCC 14 or newer with static `libstdc++` and `libgcc` archives. The first step explicitly downloads checksum-pinned upstream sources into `target/portable-deps` and refuses to overwrite existing source trees. Cargo's build script does not download them. Set `FREEZE_SHOT_DEPS_DIR` to use a different prepared directory.
+
+```sh
+bash packaging/portable/prepare.sh
+cargo test --locked --features portable
+cargo build --locked --release --features portable
+bash packaging/portable/verify.sh portable target/release/freeze-shot
 ```
 
 For a live test, `freeze-shot smoke -o test.png` briefly maps the overlay and crops the first 32×32 logical pixels on the first output. Use `--output NAME` to choose another display. Use a private directory and a new path. This does not test pointer input or clipboard behavior. Manually verify a moving background, drag in both directions, special workspaces, mixed scaling and cancellation before a release.

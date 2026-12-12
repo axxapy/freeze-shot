@@ -24,5 +24,13 @@ jobs:
         run: cargo +stable fmt --check
       - name: Lint
         run: cargo +stable clippy --locked --all-targets -- -D warnings
-      - name: Test
-        run: cargo +stable test --locked
+      - name: Test system-linked build
+        run: |
+          cargo +stable test --locked
+          cargo +stable build --locked
+          bash packaging/portable/verify.sh dynamic target/debug/freeze-shot
+      - name: Test portable build
+        run: |
+          cargo +stable test --locked --features portable
+          cargo +stable build --locked --release --features portable
+          bash packaging/portable/verify.sh portable target/release/freeze-shot

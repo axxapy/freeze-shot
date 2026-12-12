@@ -44,7 +44,8 @@ jobs:
             tar -tzf "$recipe" | grep -Fx .SRCINFO
             assets+=("$recipe")
           done
-          gh release upload "$TAG" "${assets[@]}" --clobber
+          tar -tzf freeze-shot-relink.tar.gz freeze-shot-relink/RELINK.md freeze-shot-relink/native/hyprlang/LICENSE
+          gh release upload "$TAG" "${assets[@]}" freeze-shot-relink.tar.gz --clobber
 
   build:
     name: Linux ${{ matrix.arch }}
@@ -59,30 +60,36 @@ jobs:
     runs-on: ${{ matrix.runner }}
     env:
       PACKAGE: freeze-shot-linux-${{ matrix.arch }}
+      RUSTUP_TOOLCHAIN: stable
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - uses: ./.github/actions/hyprlang
+        with:
+          shared: 'false'
       - name: Install stable Rust
         run: rustup toolchain install stable --profile minimal
-      - name: Test
-        run: cargo +stable test --locked
-      - name: Build release
-        run: cargo +stable build --locked --release
-      - name: Package native binary
+      - name: Test and package portable binary
         shell: bash
         run: |
           test "$(uname -m)" = "${{ matrix.arch }}"
-          mkdir -p "dist/$PACKAGE"
-          install -m 755 target/release/freeze-shot "dist/$PACKAGE/"
-          install -m 644 README.md LICENSE freeze-shot.conf "dist/$PACKAGE/"
-          target/release/freeze-shot --config freeze-shot.conf --check-config
-          cd dist
-          "./$PACKAGE/freeze-shot" --version
-          tar -czf "$PACKAGE.tar.gz" "$PACKAGE"
-          sha256sum "$PACKAGE.tar.gz" > "$PACKAGE.tar.gz.sha256"
+          cargo fetch --locked
+          cargo test --frozen --release --features portable
+          cargo build --frozen --release --features portable
+          bash packaging/portable/package.sh
+      - name: Prepare offline source and relinking kit
+        if: matrix.arch == 'x86_64'
+        run: bash packaging/portable/relink-source.sh
+      - name: Upload architecture-independent source kit
+        if: matrix.arch == 'x86_64'
+        uses: actions/upload-artifact@v6
+        with:
+          name: freeze-shot-relink
+          path: dist/freeze-shot-relink.tar.gz
+          if-no-files-found: error
+          compression-level: 0
       - name: Upload Linux binary and checksum
         uses: actions/upload-artifact@v6
         with:

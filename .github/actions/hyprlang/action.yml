@@ -1,5 +1,9 @@
 name: Build libhyprlang
-description: Install pinned Hyprland libraries under the runner's temporary directory
+description: Prepare pinned Hyprland sources and optionally build temporary shared libraries
+inputs:
+  shared:
+    description: Build shared libraries for default Cargo builds
+    default: 'true'
 runs:
   using: composite
   steps:
@@ -7,12 +11,16 @@ runs:
       run: |
         set -euo pipefail
         sudo apt-get update
-        sudo apt-get install -y --no-install-recommends g++-14 cmake pkg-config libpixman-1-dev
-        export CXX=g++-14
+        sudo apt-get install -y --no-install-recommends g++-14
         work="$RUNNER_TEMP/freeze-shot-libs"
-        bash .github/scripts/build-hyprlang.sh "$work"
-        {
-          echo "CXX=$CXX"
-          echo "PKG_CONFIG_PATH=$work/prefix/lib/pkgconfig"
-          echo "LD_LIBRARY_PATH=$work/prefix/lib"
-        } >> "$GITHUB_ENV"
+        bash packaging/portable/prepare.sh "$work"
+        echo 'CXX=g++-14' >> "$GITHUB_ENV"
+        echo "FREEZE_SHOT_DEPS_DIR=$work" >> "$GITHUB_ENV"
+    - if: inputs.shared == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        sudo apt-get install -y --no-install-recommends cmake pkg-config libpixman-1-dev
+        bash .github/scripts/build-hyprlang.sh "$FREEZE_SHOT_DEPS_DIR"
+        echo "PKG_CONFIG_PATH=$FREEZE_SHOT_DEPS_DIR/prefix/lib/pkgconfig" >> "$GITHUB_ENV"
+        echo "LD_LIBRARY_PATH=$FREEZE_SHOT_DEPS_DIR/prefix/lib" >> "$GITHUB_ENV"
